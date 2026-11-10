@@ -10,6 +10,8 @@ import { bindNumbers, completeRelative, insertReference, renameReferences } from
 import { layOutReport } from './layout.js';
 import { example } from './example.js';
 import { connectGitHub } from './github.js';
+import { readLocalFile, reportFileTypes, writeLocalFile } from './local-file.js';
+import { connectScroll } from './scroll-sync.js';
 
 const icons = {
   logo: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v5h4M9 12h6m-6 4h6"/>',
@@ -36,6 +38,7 @@ document.querySelector('#app').innerHTML = `
       <button id="new-file" class="quiet" title="新規文書">${icon('new')}<span>新規</span></button>
       <button id="open-file" class="quiet" title="文書を開く">${icon('folder')}<span>開く</span></button>
       <button id="save-file" class="quiet" title="原稿を保存 (Ctrl+S)">${icon('save')}<span>原稿を保存</span></button>
+      <button id="save-as" class="quiet" title="別名で保存 (Ctrl+Shift+S)"><span>別名で保存</span></button>
       <button id="github" class="quiet" title="GitHub で原稿を管理">${icon('git')}<span>GitHub</span></button>
       <button id="print" class="primary" title="印刷・PDF 保存 (Ctrl+P)">${icon('print')}<span>PDF 出力</span></button>
     </div>
@@ -102,6 +105,9 @@ const assets = new Map();
 let fileName = '実験レポート.rd';
 let initial = example;
 let githubBinding = null;
+let localBinding = null;
+let fileBusy = false;
+let documentRevision = 0;
 try {
   const draft = JSON.parse(localStorage.getItem(storageKey));
   if (typeof draft?.source === 'string' && typeof draft?.fileName === 'string') {
@@ -143,6 +149,8 @@ let skipAutomation = false;
 let timer;
 let generation = 0;
 let activeLayout = Promise.resolve();
+let previewModel;
+let widgetModel;
 const editorExtensions = [
   basicSetup, markdown(), EditorView.lineWrapping, referenceField,
   EditorView.contentAttributes.of({ 'aria-label': 'ReportDown 原稿', spellcheck: 'false' }),
@@ -150,6 +158,7 @@ const editorExtensions = [
     { key: 'Tab', run: completeAtCursor },
     { key: 'Enter', run: completeAtCursor },
     { key: 'Mod-s', run: () => { saveFile(); return true; } },
+    { key: 'Mod-Shift-s', run: () => { saveFile(true); return true; } },
   ])),
   EditorView.domEventHandlers({
     blur: () => { if (!view.composing) queueRefresh(true); },
@@ -157,20 +166,25 @@ const editorExtensions = [
     compositionend: () => { queueRefresh(); },
   }),
   EditorView.updateListener.of((update) => {
-    if (update.selectionSet || update.docChanged) showCaret(update.state);
+    if (update.selectionSet || update.docChanged) {
+      showCaret(update.state);
+      scrollSync.cursor();
+    }
     if (internal || (!update.docChanged && !update.selectionSet)) return;
     if (update.docChanged) {
       pending = pending.compose(update.changes);
       skipAutomation = update.transactions.some((transaction) => transaction.isUserEvent('undo') || transaction.isUserEvent('redo'));
       saveDraft();
     }
-    if (!update.view.composing) queueRefresh();
+    const needsBinding = update.state.selection.main.empty && model.references.some(({ type }) => type === 'rd_number');
+    if (!update.view.composing && (update.docChanged || !pending.empty || needsBinding)) queueRefresh();
   }),
 ];
 const view = new EditorView({
   state: EditorState.create({ doc: model.source, extensions: editorExtensions }),
   parent: byId('editor'),
 });
+const scrollSync = connectScroll(view, preview, () => previewModel === model && pending.empty);
 
 function showCaret(state) {
   const position = state.selection.main.head;
@@ -199,7 +213,7 @@ function syncModel(force = false) {
   let latest = changed ? parseReport(view.state.doc.toString()) : model;
   internal = true;
   try {
-    if (!skipAutomation && !view.composing) {
+    if (!skipAutomation && !view.composing && view.state.selection.ranges.every((range) => range.empty)) {
       const renamed = renameReferences(previous, latest, pending);
       applyChanges(renamed);
       if (renamed.length) latest = parseReport(view.state.doc.toString());
@@ -210,9 +224,12 @@ function syncModel(force = false) {
     }
     pending = ChangeSet.empty(view.state.doc.length);
     model = latest;
-    const widgets = latest.references.filter(({ meta }) => meta.target && meta.target.id === meta.key).map(({ from, to, meta }) =>
-      Decoration.replace({ widget: new ReferenceWidget(meta.target.label, meta.raw) }).range(from, to));
-    view.dispatch({ effects: setReferences.of(Decoration.set(widgets, true)), annotations: Transaction.addToHistory.of(false) });
+    if (widgetModel !== latest) {
+      const widgets = latest.references.filter(({ meta }) => meta.target && meta.target.id === meta.key).map(({ from, to, meta }) =>
+        Decoration.replace({ widget: new ReferenceWidget(meta.target.label, meta.raw) }).range(from, to));
+      view.dispatch({ effects: setReferences.of(Decoration.set(widgets, true)), annotations: Transaction.addToHistory.of(false) });
+      widgetModel = latest;
+    }
   } finally {
     internal = false;
   }
@@ -243,7 +260,6 @@ function showOutline(doc) {
     button.append(number, title);
     button.addEventListener('click', () => {
       jumpToLine(heading.map[0] + 1);
-      document.getElementById(`rd-section-${heading.meta.number}`)?.scrollIntoView({ block: 'nearest' });
     });
     outline.append(button);
   }
@@ -288,9 +304,11 @@ function refresh(force = false, layoutChanged = false) {
   const revision = ++generation;
   const doc = model;
   showOutline(doc);
-  const html = renderReport(doc, { resolveImage });
+  const html = renderReport(doc, { resolveImage, sourceLines: true });
   activeLayout = layOutReport(html, staging, preview, () => revision === generation).then((result) => {
     if (!result || revision !== generation) return;
+    previewModel = doc;
+    scrollSync.layout();
     byId('page-count').textContent = `${result.pages} ページ`;
     showDiagnostics(doc.diagnostics, result.issues);
   }).catch((error) => {
@@ -314,7 +332,8 @@ function completeAtCursor() {
   return true;
 }
 
-function replaceDocument(source, name, binding = null) {
+function replaceDocument(source, name, binding = null, local = null) {
+  documentRevision++;
   internal = true;
   const doc = parseReport(source);
   view.setState(EditorState.create({ doc: doc.source, extensions: editorExtensions }));
@@ -324,21 +343,62 @@ function replaceDocument(source, name, binding = null) {
   skipAutomation = false;
   fileName = name;
   githubBinding = binding;
+  localBinding = local;
   saveDraft();
   showCaret(view.state);
   refresh(true, true);
 }
 
-function saveFile() {
-  syncModel(true);
-  const blob = new Blob([view.state.doc.toString()], { type: 'text/plain;charset=utf-8' });
+function downloadFile(source) {
+  const blob = new Blob([source], { type: 'text/plain;charset=utf-8' });
   const link = document.createElement('a');
   const url = URL.createObjectURL(blob);
   link.href = url;
   link.download = fileName;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
-  refresh(true, true);
+}
+
+const pickerAvailable = (method) => window.self === window.top && typeof window[method] === 'function';
+
+async function saveFile(saveAs = false) {
+  if (fileBusy) return;
+  fileBusy = true;
+  const revision = documentRevision;
+  const binding = saveAs ? null : localBinding;
+  try {
+    let handle = binding?.handle;
+    if (!handle && pickerAvailable('showSaveFilePicker')) {
+      try {
+        handle = await window.showSaveFilePicker({ suggestedName: fileName, types: reportFileTypes });
+      } catch (error) {
+        if (error.name !== 'SecurityError') throw error;
+      }
+    }
+    if (binding && await handle.requestPermission({ mode: 'readwrite' }) !== 'granted') {
+      throw new Error('ファイルへの書き込みが許可されませんでした。');
+    }
+    if (revision !== documentRevision) return;
+    const layout = refresh(true);
+    const source = view.state.doc.toString();
+    if (!handle) {
+      downloadFile(source);
+      return;
+    }
+    const saved = await writeLocalFile(handle, source, binding?.original);
+    if (revision !== documentRevision) return;
+    localBinding = saved;
+    fileName = handle.name;
+    saveDraft();
+    byId('save-status').textContent = view.state.doc.toString() === source ? 'ローカルファイルに保存しました' : 'ファイル保存後に原稿が変更されました';
+    await layout;
+  } catch (error) {
+    if (error.name !== 'AbortError' && revision === documentRevision) {
+      byId('save-status').textContent = error.name === 'Error' ? error.message : 'ファイルに保存できませんでした。別名で保存できます。';
+    }
+  } finally {
+    fileBusy = false;
+  }
 }
 
 async function printReport() {
@@ -400,7 +460,22 @@ function loadAssets(files, folder = false) {
 
 byId('new-file').onclick = () => replaceDocument('# タイトル\n\n', '新規レポート.rd');
 byId('load-example').onclick = () => replaceDocument(example, '実験レポート.rd');
-byId('open-file').onclick = () => byId('document-input').click();
+byId('open-file').onclick = async () => {
+  if (fileBusy) return;
+  if (!pickerAvailable('showOpenFilePicker')) return byId('document-input').click();
+  fileBusy = true;
+  try {
+    const [handle] = await window.showOpenFilePicker({ types: reportFileTypes });
+    const { source, name, binding } = await readLocalFile(handle);
+    replaceDocument(source, name, null, binding);
+    byId('save-status').textContent = 'ローカルファイルを開きました';
+  } catch (error) {
+    if (error.name === 'SecurityError') byId('document-input').click();
+    else if (error.name !== 'AbortError') byId('save-status').textContent = 'UTF-8 の原稿ファイルを開けませんでした';
+  } finally {
+    fileBusy = false;
+  }
+};
 byId('document-input').onchange = async (event) => {
   const [file] = event.target.files;
   if (!file) return;
@@ -421,7 +496,8 @@ byId('image-input').onchange = (event) => {
   insertBlock(`![${file.name.replace(/\.[^.]+$/, '').replace(/[\\\[\]]/g, '\\$&')}](${path})`);
   event.target.value = '';
 };
-byId('save-file').onclick = saveFile;
+byId('save-file').onclick = () => saveFile();
+byId('save-as').onclick = () => saveFile(true);
 byId('print').onclick = printReport;
 
 const githubDialog = byId('github-dialog');
@@ -548,13 +624,14 @@ document.addEventListener('keydown', (event) => {
   }
   if (event.key.toLowerCase() === 's') {
     event.preventDefault();
-    saveFile();
+    saveFile(event.shiftKey);
   }
 });
 document.querySelector('.mobile-modes').addEventListener('click', (event) => {
   const button = event.target.closest('[data-mode]');
   if (!button) return;
   workspace.dataset.mode = button.dataset.mode;
+  if (button.dataset.mode === 'preview') scrollSync.cursor();
   for (const candidate of event.currentTarget.children) candidate.setAttribute('aria-pressed', String(candidate === button));
 });
 

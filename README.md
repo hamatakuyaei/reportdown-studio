@@ -21,6 +21,10 @@ npm.cmd run dev -- --open
 
 下書きはブラウザー内に自動保存されます。ローカル画像は選択したセッション中に使えます。再度開くときは素材フォルダーを読み込んでください。
 
+原稿のカーソル移動と両ペインのスクロールは、原稿行と組版ブロックを対応させて追従します。プレビューをスクロールしても原稿の選択範囲は保持されます。
+
+File System Access API に対応するブラウザーでは、**開く**で選んだ UTF-8 の原稿を **原稿を保存**で直接更新できます。**別名で保存**（Windows では `Ctrl+Shift+S`）で別のファイルを選べます。原稿を外部で更新した場合は上書きを中止します。API が使えない場合は、ファイルの読み込みとダウンロードに切り替わります。[File System Access API](https://developer.chrome.com/docs/capabilities/web-apis/file-system-access)
+
 ## GitHub で原稿を管理
 
 1. [GitHub で Fine-grained personal access token を作成](https://github.com/settings/personal-access-tokens/new)します。**Only select repositories** で原稿用の非公開リポジトリを選び、**Repository permissions → Contents** を **Read and write** に設定します。[GitHub の手順](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens#creating-a-fine-grained-personal-access-token)

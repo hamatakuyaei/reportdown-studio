@@ -1,5 +1,5 @@
 .rd-layout { --paper-width: 210mm; --paper-height: 297mm; --paper-x: 19mm; --paper-y: 18mm; }
-#preview { flex: 1; min-height: 0; overflow: auto; background: var(--canvas); padding: 20px; }
+#preview { flex: 1; min-height: 0; overflow: auto; overflow-anchor: none; background: var(--canvas); padding: 20px; }
 #preview .rd-layout { width: max-content; margin-inline: auto; }
 .staging { position: fixed; top: 0; left: -20000px; visibility: hidden; pointer-events: none; }
 .rd-sheet { position: relative; width: var(--paper-width); min-height: var(--paper-height); padding: var(--paper-y) var(--paper-x); background: #fff; }

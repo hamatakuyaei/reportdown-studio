@@ -255,6 +255,8 @@ md.renderer.rules.image = (tokens, index, options, env, renderer) => {
 };
 
 const inline = (tokens, env) => md.renderer.renderInline(tokens ?? [], md.options, env);
+const sourceRange = (start, end, env) => env.sourceLines ? ` data-source-start="${start}" data-source-end="${end}"` : '';
+const tokenRange = (token, env) => sourceRange(token.map[0] + 1, token.map[1], env);
 const blank = () => '';
 md.renderer.rules.rd_comment = blank;
 md.renderer.rules.rd_inline_comment = blank;
@@ -277,7 +279,7 @@ md.renderer.rules.rd_cite = (tokens, index) => {
   });
   return `<sup class="rd-citation">(${links.join(', ')})</sup>`;
 };
-md.renderer.rules.rd_bibliography = (_tokens, _index, _options, env) => `<ol class="rd-bibliography">${env.bibliography.map((entry) => `<li id="${entry.anchor}">${inline(entry.tokens, env)}</li>`).join('')}</ol>\n`;
+md.renderer.rules.rd_bibliography = (_tokens, _index, _options, env) => `<ol class="rd-bibliography">${env.bibliography.map((entry) => `<li id="${entry.anchor}"${sourceRange(entry.line, entry.line, env)}>${inline(entry.tokens, env)}</li>`).join('')}</ol>\n`;
 md.renderer.rules.heading_open = (tokens, index, options, _env, renderer) => {
   const token = tokens[index];
   return renderer.renderToken(tokens, index, options).trimEnd() + `<span class="rd-heading-number">${token.meta.number}</span>`;
@@ -292,13 +294,13 @@ md.renderer.rules.rd_figure = (tokens, index, _options, env) => {
   const images = target.images.map((image) => image.label
     ? `<div class="rd-subfigure">${renderImage(image, env)}<div>(${image.label}) ${escape(image.alt)}</div></div>`
     : renderImage(image, env));
-  return `<figure class="rd-figure" id="${target.anchor}"><div class="rd-images">${images.join('')}</div>${caption('figcaption', target, env)}</figure>\n`;
+  return `<figure class="rd-figure" id="${target.anchor}"${tokenRange(tokens[index], env)}><div class="rd-images">${images.join('')}</div>${caption('figcaption', target, env)}</figure>\n`;
 };
 
 md.renderer.rules.rd_mermaid = (tokens, index, _options, env) => {
   const target = tokens[index].meta;
   const id = target.anchor ? ` id="${target.anchor}"` : '';
-  return `<figure class="rd-figure"${id}><pre class="rd-mermaid">${escape(target.content)}</pre>${target.anchor ? caption('figcaption', target, env) : ''}</figure>\n`;
+  return `<figure class="rd-figure"${id}${tokenRange(tokens[index], env)}><pre class="rd-mermaid">${escape(target.content)}</pre>${target.anchor ? caption('figcaption', target, env) : ''}</figure>\n`;
 };
 
 md.renderer.rules.rd_table = (tokens, index, _options, env) => {
@@ -309,15 +311,21 @@ md.renderer.rules.rd_table = (tokens, index, _options, env) => {
     const align = cell.alignment ? ` class="rd-align-${cell.alignment}"` : '';
     return `<${tag}${span}${align}>${inline(cell.tokens, env)}</${tag}>`;
   }).join('')}</tr>`);
-  return `<div class="rd-table" id="${target.anchor}"><table>${caption('caption', target, env)}<tbody>${rows.join('')}</tbody></table></div>\n`;
+  return `<div class="rd-table" id="${target.anchor}"${tokenRange(tokens[index], env)}><table>${caption('caption', target, env)}<tbody>${rows.join('')}</tbody></table></div>\n`;
 };
 
-md.renderer.rules.rd_equation = (tokens, index) => {
+md.renderer.rules.rd_equation = (tokens, index, _options, env) => {
   const target = tokens[index].meta;
-  return `<div class="rd-equation" id="${target.anchor}"><div class="rd-equation-math">${math(target.content, true, target.bare)}</div><span class="rd-equation-number">(${target.number})</span></div>\n`;
+  return `<div class="rd-equation" id="${target.anchor}"${tokenRange(tokens[index], env)}><div class="rd-equation-math">${math(target.content, true, target.bare)}</div><span class="rd-equation-number">(${target.number})</span></div>\n`;
 };
 
 export function renderReport(document, options = {}) {
   const env = { ...document, ...options };
-  return md.renderer.render(document.tokens, md.options, env);
+  const tokens = env.sourceLines ? document.tokens.map((token) => {
+    if (!token.tag || !token.map || token.hidden || token.nesting < 0) return token;
+    return Object.assign(Object.create(token), { attrs: [
+      ...(token.attrs ?? []), ['data-source-start', String(token.map[0] + 1)], ['data-source-end', String(token.map[1])],
+    ] });
+  }) : document.tokens;
+  return md.renderer.render(tokens, md.options, env);
 }

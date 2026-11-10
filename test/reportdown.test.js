@@ -152,3 +152,14 @@ test('unsafe HTML and ambiguous targets do not become active links', () => {
   assert.doesNotMatch(renderReport(doc), /<script>/);
   assert.match(renderReport(doc), /rd-unresolved/);
 });
+
+test('preview source ranges cover paragraphs, list items, figures, tables and equations', () => {
+  const doc = parseReport('# 章\n\n本文\n続き\n\n* 項目\n\n![図題](image.svg)\n\n項目 | 値\nA | 3\n\nx = 1');
+  const html = renderReport(doc, { sourceLines: true });
+  assert.match(html, /<p data-source-start="3" data-source-end="4">/);
+  assert.match(html, /<li data-source-start="6" data-source-end="7">/);
+  assert.match(html, /<figure[^>]+data-source-start="8" data-source-end="8">/);
+  assert.match(html, /<div class="rd-table"[^>]+data-source-start="10" data-source-end="11">/);
+  assert.match(html, /<div class="rd-equation"[^>]+data-source-start="13" data-source-end="13">/);
+  assert.doesNotMatch(renderReport(doc), /data-source-start/);
+});
