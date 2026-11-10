@@ -1,0 +1,154 @@
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import { ChangeSet } from '@codemirror/state';
+import { parseReport, renderReport } from '../src/reportdown.js';
+import { bindNumbers, completeRelative, insertReference, renameReferences } from '../src/references.js';
+
+const apply = (source, changes) => [...changes].sort((a, b) => b.from - a.from).reduce((text, { from, to = from, insert }) =>
+  text.slice(0, from) + insert + text.slice(to), source);
+
+test('targets use chapter counters and resolve forward references by title and ID', () => {
+  const doc = parseReport(`# 手法
+@fig:装置 と @t： {測定 値} および {e:sum}。@f:{測定画像} も参照する。
+
+## 測定
+![装置](img/setup.png)
+
+項目 | 値
+A | 3
+表：測定 値
+
+$$ x = 1 $$ {e:sum}
+
+# 結果
+図題：測定画像
+
+(a) ![左](left.png)
+(b) ![右](right.png)`);
+  assert.deepEqual(doc.diagnostics, []);
+  assert.deepEqual(doc.targets.map((target) => target.label), ['図1.1', '表1.1', '式1.1', '図2.1']);
+  assert.deepEqual(doc.references.map((entry) => entry.meta.target?.label), ['図1.1', '表1.1', '式1.1', '図2.1']);
+  assert.match(renderReport(doc), /<strong>図2\.1<\/strong> <span>測定画像/);
+});
+
+test('figure insertion and completion prefer titles and image filenames are not aliases', () => {
+  const source = '# 装置\n\n![実験 装置](img/setup.png) {fig:setup}\n\n@setup.png と @fig:setup.png と @fig:setup。\n\n@fig:prev';
+  const doc = parseReport(source);
+  assert.deepEqual(doc.references.map(({ meta }) => [meta.key, meta.target?.label]), [
+    ['setup.png', undefined], ['setup', '図1.1'], ['prev', undefined],
+  ]);
+  const completed = completeRelative(doc, source.length);
+  assert.match(apply(source, completed.changes), /@fig:\{実験 装置\}$/u);
+  const inserted = insertReference(doc, doc.targets[0], source.length);
+  assert.equal(inserted.changes[0].insert, '@fig:{実験 装置}');
+});
+
+test('CSV quotes and merged table cells survive typesetting', () => {
+  const doc = parseReport('# 表\n\n```csv: 測定値\n項目,場所,値\nA{r=2},"東京都, 千代田区",10\n"行\nをまたぐ",20\n```');
+  const table = doc.targets[0];
+  assert.equal(table.rows[1][0].rowspan, 2);
+  assert.equal(table.rows[1][1].text, '東京都, 千代田区');
+  assert.equal(table.rows[2][0].column, 1);
+  assert.equal(table.rows[2][0].text, '行\nをまたぐ');
+  assert.match(renderReport(doc), /<caption><strong>表1\.1/);
+});
+
+test('citations are ordered by first mention and hyphen lists continue within chapters', () => {
+  const doc = parseReport('# 概要\n\n研究 (@c:b, @cite:a)。\n\n- 一つ目\n\n説明\n\n- 二つ目\n\n# 文献\n\n- (@c:a) A\n- (@c:b) B\n\n- 先頭');
+  const html = renderReport(doc);
+  assert.deepEqual(doc.bibliography.map((entry) => entry.id), ['b', 'a']);
+  assert.match(html, /rd-citation[^\n]*>1<\/a>, [^\n]*>2<\/a>/);
+  assert.deepEqual([...html.matchAll(/class="rd-numbered-list" start="(\d+)"/g)].map((match) => match[1]), ['1', '2', '1']);
+});
+
+test('math, URLs, comments, code and page breaks coexist', () => {
+  const doc = parseReport('# 実験\n\n<!+ @eq:invalid +>\n\n`x` と $y$。改行//次\\\\次 https://example.org/a//b\n\n```text\n図1.1\n```\n\n<bp/>\n\n最後');
+  const html = renderReport(doc);
+  assert.deepEqual(doc.diagnostics, []);
+  assert.deepEqual(doc.references, []);
+  assert.equal((html.match(/class="katex"/g) ?? []).length, 2);
+  assert.equal((html.match(/<br>/g) ?? []).length, 2);
+  assert.match(html, /href="https:\/\/example\.org\/a\/\/b"/);
+  assert.match(html, /class="rd-page-break"/);
+});
+
+test('standalone equations need no delimiters, including aligned lines and references', () => {
+  const doc = parseReport(String.raw`# 測定
+
+E = mc^2
+
+R = \frac{V}{I}
+  \approx 100\,\Omega {eq:resistance}
+
+\frac{a}{b}
+
+@eq:resistance を参照する。`);
+  const html = renderReport(doc);
+  assert.deepEqual(doc.targets.map((target) => target.label), ['式1.1', '式1.2', '式1.3']);
+  assert.equal(doc.references[0].meta.target.label, '式1.2');
+  assert.deepEqual(doc.diagnostics, []);
+  assert.doesNotMatch(html, /katex-error/);
+  assert.match(html, /\\begin\{aligned\}R &amp;= \s*\\frac\{V\}\{I\}/);
+  assert.equal((html.match(/class="rd-equation-number"/g) ?? []).length, 3);
+});
+
+test('ordinary prose, code, Markdown links and tables retain their block types', () => {
+  const doc = parseReport(`# 測定
+
+この段落では
+E = mc^2
+を使う。
+
+[設定](config=value)
+
+項目 | 値
+A | 10
+
+    x = 3
+
+![2+3](image)
+
+setup_device.png
+
+Results - discussion
+`);
+  assert.deepEqual(doc.targets.map((target) => target.kind), ['tbl', 'fig']);
+  assert.match(renderReport(doc), /<p>この段落では\nE = mc\^2\nを使う。<\/p>/);
+});
+
+test('automatic binding can attach a persistent ID to a bare equation', () => {
+  const source = '# 章\n\n式1.1 を参照する。\n\nF = ma';
+  const doc = parseReport(apply(source, bindNumbers(parseReport(source))));
+  assert.match(doc.source, /F = ma \{eq:rd-[^}]+\}$/);
+  assert.equal(doc.references[0].meta.target.label, '式1.1');
+});
+
+test('caption edits update only references that resolved to the renamed target', () => {
+  const source = '# 章\n\n@f:装置 と `@f:装置`。\n\n![装置](a.png)\n\n![別の装置](b.png)';
+  const from = source.indexOf('![装置]') + 2;
+  const edit = { from, to: from + 2, insert: '装置 A' };
+  const next = apply(source, [edit]);
+  const renamed = renameReferences(parseReport(source), parseReport(next), ChangeSet.of([edit], source.length));
+  assert.equal(renamed.length, 1);
+  assert.match(apply(next, renamed), /^# 章\n\n@fig:\{装置 A\} と `@f:装置`。/);
+});
+
+test('direct numbers follow a moved target and relative completion writes a real ID', () => {
+  const source = '# 章\n\n図1.1 と表1.1。\n\n![装置](a.png)\n\n列 | 値\nA | 1';
+  const bound = apply(source, bindNumbers(parseReport(source)));
+  const moved = bound.replace('![装置]', '![別の画像](b.png)\n\n![装置]');
+  const doc = parseReport(moved);
+  assert.deepEqual(doc.references.map((entry) => entry.meta.target?.label), ['図1.2', '表1.1']);
+
+  const relative = '# 章\n\n$$ x = 1 $$\n\n@eq:prev';
+  const completion = completeRelative(parseReport(relative), relative.length);
+  const completed = parseReport(apply(relative, completion.changes));
+  assert.equal(completed.references[0].meta.target.label, '式1.1');
+});
+
+test('unsafe HTML and ambiguous targets do not become active links', () => {
+  const doc = parseReport('# 章\n\n<script>alert(1)</script>\n\n@fig:装置\n\n![装置](a.png)\n\n![装置](b.png)');
+  assert.match(doc.diagnostics[0].message, /複数/);
+  assert.doesNotMatch(renderReport(doc), /<script>/);
+  assert.match(renderReport(doc), /rd-unresolved/);
+});

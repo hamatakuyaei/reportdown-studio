@@ -1,0 +1,162 @@
+let diagramCounter = 0;
+let mermaidModule;
+const diagrams = new Map();
+
+async function drawMermaid(root, isCurrent) {
+  const elements = [...root.querySelectorAll('.rd-mermaid')];
+  if (!elements.length) return;
+  mermaidModule ??= import('mermaid').then(({ default: mermaid }) => {
+    mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', suppressErrorRendering: true, theme: 'neutral' });
+    return mermaid;
+  });
+  for (const [index, element] of elements.entries()) {
+    if (!isCurrent()) return;
+    try {
+      const key = `${index}:${element.textContent}`;
+      let svg = diagrams.get(key);
+      if (!svg) {
+        const mermaid = await mermaidModule;
+        ({ svg } = await mermaid.render(`rd-diagram-${++diagramCounter}`, element.textContent));
+        if (diagrams.size >= 24) diagrams.delete(diagrams.keys().next().value);
+        diagrams.set(key, svg);
+      }
+      const figure = document.createElement('div');
+      figure.className = 'rd-diagram';
+      figure.innerHTML = svg;
+      element.replaceWith(figure);
+    } catch {
+      element.classList.add('rd-diagram-error');
+      element.setAttribute('aria-label', 'Mermaid の構文を確認してください');
+    }
+  }
+}
+
+function splitPageBreaks(content) {
+  for (const paragraph of content.querySelectorAll(':scope > p:has(span.rd-page-break)')) {
+    const replacement = document.createDocumentFragment();
+    const range = document.createRange();
+    range.setStart(paragraph, 0);
+    const addText = () => {
+      const part = range.cloneContents();
+      if (!part.textContent.trim() && !part.querySelector('img, br')) return;
+      const block = paragraph.cloneNode(false);
+      block.append(part);
+      replacement.append(block);
+    };
+    for (const marker of paragraph.querySelectorAll('span.rd-page-break')) {
+      range.setEndBefore(marker);
+      addText();
+      const pageBreak = document.createElement('div');
+      pageBreak.className = 'rd-page-break';
+      replacement.append(pageBreak);
+      range.setStartAfter(marker);
+    }
+    range.setEnd(paragraph, paragraph.childNodes.length);
+    addText();
+    paragraph.replaceWith(replacement);
+  }
+}
+
+function makePage(number) {
+  const sheet = document.createElement('section');
+  sheet.className = 'rd-sheet';
+  const label = document.createElement('span');
+  label.className = 'rd-page-number';
+  label.textContent = String(number);
+  label.setAttribute('aria-hidden', 'true');
+  const content = document.createElement('div');
+  content.className = 'rd-content';
+  sheet.append(label, content);
+  return { sheet, content };
+}
+
+function groupBlocks(content) {
+  const blocks = [];
+  let headings = [];
+  const flush = (element) => {
+    if (!headings.length) {
+      if (element) blocks.push({ element });
+      return;
+    }
+    const group = document.createElement('div');
+    group.className = 'rd-keep-heading';
+    const chapter = headings.some((heading) => heading.classList.contains('rd-chapter'));
+    group.append(...headings);
+    if (element) group.append(element);
+    blocks.push({ element: group, chapter });
+    headings = [];
+  };
+  for (const element of [...content.children]) {
+    if (element.classList.contains('rd-page-break')) {
+      flush();
+      blocks.push({ pageBreak: true });
+    } else if (element.matches('h1, h2, h3, h4, h5, h6')) {
+      if (element.classList.contains('rd-chapter') && headings.length) flush();
+      headings.push(element);
+    } else {
+      flush(element);
+    }
+  }
+  flush();
+  return blocks;
+}
+
+export async function layOutReport(html, staging, preview, isCurrent) {
+  const layout = document.createElement('div');
+  layout.className = 'rd-layout';
+  const initial = makePage(1);
+  initial.content.innerHTML = html;
+  layout.append(initial.sheet);
+  staging.append(layout);
+  try {
+    await drawMermaid(initial.content, isCurrent);
+    if (!isCurrent()) return null;
+    await Promise.race([
+      Promise.allSettled([...initial.content.querySelectorAll('img')].map((image) => image.decode())),
+      new Promise((resolve) => setTimeout(resolve, 2500)),
+    ]);
+    await document.fonts.ready;
+    if (!isCurrent()) return null;
+    splitPageBreaks(initial.content);
+    const blocks = groupBlocks(initial.content);
+    initial.content.replaceChildren();
+
+    let count = 1;
+    let page = initial;
+    let oversized = 0;
+    const nextPage = () => {
+      page = makePage(++count);
+      layout.append(page.sheet);
+    };
+    const fits = () => page.content.scrollHeight <= page.content.clientHeight + 1;
+    for (const block of blocks) {
+      if ((block.chapter || block.pageBreak || page.sheet.classList.contains('rd-oversized')) && page.content.childElementCount) nextPage();
+      if (block.pageBreak) continue;
+      page.content.append(block.element);
+      if (!fits() && page.content.childElementCount > 1) {
+        nextPage();
+        page.content.append(block.element);
+      }
+      if (!fits()) {
+        oversized++;
+        page.sheet.classList.add('rd-oversized');
+      }
+    }
+    const issues = [...layout.querySelectorAll('.rd-diagram-error')].map(() => 'Mermaid の図を描画できませんでした。');
+    for (const equation of layout.querySelectorAll('.katex-error')) {
+      issues.push(`数式「${equation.textContent.slice(0, 40)}」の構文を確認してください。`);
+    }
+    for (const image of layout.querySelectorAll('img')) {
+      if (image.complete && !image.naturalWidth) issues.push(`画像「${image.alt || image.getAttribute('src')}」を読み込めませんでした。`);
+    }
+    if (oversized) issues.push('1ページを超える要素は、PDFでページをまたぎます。');
+    if (count > 1 && !page.content.childElementCount) {
+      page.sheet.remove();
+      count--;
+    }
+    preview.replaceChildren(layout);
+    return { pages: count, issues };
+  } finally {
+    if (layout.parentNode === staging) layout.remove();
+  }
+}

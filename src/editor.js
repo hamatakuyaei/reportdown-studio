@@ -1,0 +1,475 @@
+import { basicSetup, EditorView } from 'codemirror';
+import { ChangeSet, EditorState, Prec, StateEffect, StateField, Transaction } from '@codemirror/state';
+import { Decoration, WidgetType, keymap } from '@codemirror/view';
+import { markdown } from '@codemirror/lang-markdown';
+import 'katex/dist/katex.min.css';
+import './studio.css';
+import './paper.css';
+import { parseReport, renderReport } from './reportdown.js';
+import { bindNumbers, completeRelative, insertReference, renameReferences } from './references.js';
+import { layOutReport } from './layout.js';
+import { example } from './example.js';
+
+const icons = {
+  logo: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v5h4M9 12h6m-6 4h6"/>',
+  new: '<path d="M12 5v14M5 12h14"/>',
+  folder: '<path d="M3 6h7l2 2h9v10H3z"/>',
+  save: '<path d="M12 3v12m-4-4 4 4 4-4M5 15v5h14v-5"/>',
+  print: '<path d="M6 9V3h12v6M6 17H3V9h18v8h-3M6 14h12v7H6zm12-3h1"/>',
+  outline: '<path d="M9 6h11M9 12h11M9 18h11M4 6h1m-1 6h1m-1 6h1"/>',
+  code: '<path d="m9 6-6 6 6 6m6-12 6 6-6 6"/>',
+  eye: '<path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.5"/>',
+  figure: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m3 16 5-5 4 4 3-3 6 6"/><circle cx="16" cy="9" r="1"/>',
+  table: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 10v10m6-10v10"/>',
+  link: '<path d="M10 13a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-2 2m3 5a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l2-2"/>',
+  check: '<path d="m5 12 4 4 10-10"/>',
+  alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 3h.01"/>',
+};
+const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
+
+document.querySelector('#app').innerHTML = `
+  <header class="app-header">
+    <div class="brand"><div class="brand-mark">${icon('logo')}</div><div><strong>ReportDown</strong><span>STUDIO</span></div></div>
+    <div class="file-actions" aria-label="ファイル操作">
+      <button id="new-file" class="quiet" title="新規文書">${icon('new')}<span>新規</span></button>
+      <button id="open-file" class="quiet" title="文書を開く">${icon('folder')}<span>開く</span></button>
+      <button id="save-file" class="quiet" title="原稿を保存 (Ctrl+S)">${icon('save')}<span>原稿を保存</span></button>
+      <button id="print" class="primary" title="印刷・PDF 保存 (Ctrl+P)">${icon('print')}<span>PDF 出力</span></button>
+    </div>
+  </header>
+  <main class="workspace" data-mode="split">
+    <aside class="sidebar" aria-label="文書ナビゲーション">
+      <div class="side-label">${icon('outline')} アウトライン</div>
+      <nav id="outline" aria-label="見出し一覧"></nav>
+      <div class="side-bottom">
+        <div class="side-label">素材</div>
+        <button id="asset-folder" class="quiet">${icon('folder')} 素材フォルダー</button>
+        <div id="asset-status" class="muted">画像は原稿からの相対パスで参照</div>
+        <button id="load-example" class="quiet">${icon('logo')} サンプルを開く</button>
+      </div>
+    </aside>
+    <section class="source-panel panel" aria-label="原稿エディタ">
+      <div class="panel-heading"><div class="panel-title">${icon('code')}<span>原稿</span></div><span id="filename" class="file-label"></span></div>
+      <div class="editor-toolbar" aria-label="構文を挿入">
+        <button class="tool" data-insert="heading" title="見出しを挿入">H<span class="sr-only">見出し</span></button>
+        <button class="tool" data-insert="image" title="画像を挿入">${icon('figure')}<span class="sr-only">画像</span></button>
+        <button class="tool" data-insert="table" title="表を挿入">${icon('table')}<span class="sr-only">表</span></button>
+        <button class="tool" data-insert="equation" title="数式を挿入">∑<span class="sr-only">数式</span></button>
+        <button class="tool" data-insert="page" title="改ページを挿入">↧<span class="sr-only">改ページ</span></button>
+        <span class="toolbar-divider"></span>
+        <button class="tool" id="references" title="相互参照を挿入" aria-expanded="false">${icon('link')}<span>参照</span></button>
+        <div id="reference-menu" class="reference-menu" hidden></div>
+      </div>
+      <div id="editor"></div>
+    </section>
+    <section class="preview-panel panel" aria-label="組版プレビュー">
+      <div class="panel-heading"><div class="panel-title">${icon('eye')}<span>組版プレビュー</span></div><div class="page-meta"><span class="paper-size">A4</span><span id="page-count"></span></div></div>
+      <div id="preview" tabindex="0" aria-label="A4 プレビュー"></div>
+    </section>
+    <div class="mobile-modes" aria-label="表示切替"><button data-mode="source" aria-pressed="true">${icon('code')} 原稿</button><button data-mode="preview" aria-pressed="false">${icon('eye')} プレビュー</button></div>
+  </main>
+  <footer class="statusbar">
+    <button id="diagnostic-button" aria-expanded="false"></button>
+    <div id="diagnostics" class="diagnostics" hidden></div>
+    <span id="save-status" class="muted" aria-live="polite"></span>
+    <span id="caret" class="muted"></span>
+  </footer>
+  <input type="file" id="document-input" accept=".rd,.md,.reportdown,.txt,text/plain" hidden>
+  <input type="file" id="folder-input" webkitdirectory multiple hidden>
+  <input type="file" id="image-input" accept="image/*" hidden>
+  <div class="staging" id="staging" aria-hidden="true" inert></div>`;
+
+const byId = (id) => document.getElementById(id);
+const preview = byId('preview');
+const staging = byId('staging');
+const workspace = document.querySelector('.workspace');
+const storageKey = 'reportdown.studio.draft.v1';
+const assets = new Map();
+let fileName = '実験レポート.rd';
+let initial = example;
+try {
+  const draft = JSON.parse(localStorage.getItem(storageKey));
+  if (typeof draft?.source === 'string' && typeof draft?.fileName === 'string') {
+    initial = draft.source;
+    fileName = draft.fileName;
+  }
+} catch { /* A fresh session can start without local storage. */ }
+
+class ReferenceWidget extends WidgetType {
+  constructor(label, raw) {
+    super();
+    this.label = label;
+    this.raw = raw;
+  }
+  eq(other) { return this.label === other.label && this.raw === other.raw; }
+  toDOM() {
+    const span = document.createElement('span');
+    span.className = 'reference-widget';
+    span.textContent = this.label;
+    span.title = this.raw;
+    return span;
+  }
+}
+
+const setReferences = StateEffect.define();
+const referenceField = StateField.define({
+  create: () => Decoration.none,
+  update(decorations, transaction) {
+    return transaction.effects.find((effect) => effect.is(setReferences))?.value ?? decorations.map(transaction.changes);
+  },
+  provide: (field) => [EditorView.decorations.from(field), EditorView.atomicRanges.of((view) => view.state.field(field))],
+});
+
+let model = parseReport(initial);
+let pending = ChangeSet.empty(model.source.length);
+let internal = false;
+let skipAutomation = false;
+let timer;
+let generation = 0;
+let activeLayout = Promise.resolve();
+const editorExtensions = [
+  basicSetup, markdown(), EditorView.lineWrapping, referenceField,
+  EditorView.contentAttributes.of({ 'aria-label': 'ReportDown 原稿', spellcheck: 'false' }),
+  Prec.highest(keymap.of([
+    { key: 'Tab', run: completeAtCursor },
+    { key: 'Enter', run: completeAtCursor },
+    { key: 'Mod-s', run: () => { saveFile(); return true; } },
+  ])),
+  EditorView.domEventHandlers({
+    blur: () => { if (!view.composing) queueRefresh(true); },
+    compositionstart: () => { clearTimeout(timer); },
+    compositionend: () => { queueRefresh(); },
+  }),
+  EditorView.updateListener.of((update) => {
+    if (update.selectionSet || update.docChanged) showCaret(update.state);
+    if (internal || (!update.docChanged && !update.selectionSet)) return;
+    if (update.docChanged) {
+      pending = pending.compose(update.changes);
+      skipAutomation = update.transactions.some((transaction) => transaction.isUserEvent('undo') || transaction.isUserEvent('redo'));
+      saveDraft();
+    }
+    if (!update.view.composing) queueRefresh();
+  }),
+];
+const view = new EditorView({
+  state: EditorState.create({ doc: model.source, extensions: editorExtensions }),
+  parent: byId('editor'),
+});
+
+function showCaret(state) {
+  const position = state.selection.main.head;
+  const line = state.doc.lineAt(position);
+  byId('caret').textContent = `行 ${line.number} · 列 ${position - line.from + 1}`;
+}
+
+function saveDraft() {
+  byId('filename').textContent = fileName;
+  try {
+    localStorage.setItem(storageKey, JSON.stringify({ fileName, source: view.state.doc.toString() }));
+    byId('save-status').textContent = '下書きをこのブラウザーに保存済み';
+  } catch {
+    byId('save-status').textContent = '下書きの自動保存が利用できません';
+  }
+}
+
+function applyChanges(changes) {
+  if (!changes.length) return;
+  view.dispatch({ changes });
+}
+
+function syncModel(force = false) {
+  const previous = model;
+  const changed = !pending.empty;
+  let latest = changed ? parseReport(view.state.doc.toString()) : model;
+  internal = true;
+  try {
+    if (!skipAutomation && !view.composing) {
+      const renamed = renameReferences(previous, latest, pending);
+      applyChanges(renamed);
+      if (renamed.length) latest = parseReport(view.state.doc.toString());
+      const bound = bindNumbers(latest, force || !view.hasFocus ? null : view.state.selection.main.head);
+      applyChanges(bound);
+      if (bound.length) latest = parseReport(view.state.doc.toString());
+      if (bound.length || renamed.length) saveDraft();
+    }
+    pending = ChangeSet.empty(view.state.doc.length);
+    model = latest;
+    const widgets = latest.references.filter(({ meta }) => meta.target && meta.target.id === meta.key).map(({ from, to, meta }) =>
+      Decoration.replace({ widget: new ReferenceWidget(meta.target.label, meta.raw) }).range(from, to));
+    view.dispatch({ effects: setReferences.of(Decoration.set(widgets, true)), annotations: Transaction.addToHistory.of(false) });
+  } finally {
+    internal = false;
+  }
+  return previous !== model;
+}
+
+function resolveImage(path) {
+  if (/^(?:https?:|data:|blob:)/i.test(path)) return path;
+  let normalized = path.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '');
+  try { normalized = decodeURIComponent(normalized); } catch { /* A literal percent is a valid filename. */ }
+  return assets.get(normalized) ?? path;
+}
+
+function showOutline(doc) {
+  const outline = byId('outline');
+  outline.replaceChildren();
+  for (let index = 0; index < doc.tokens.length; index++) {
+    const heading = doc.tokens[index];
+    if (heading.type !== 'heading_open') continue;
+    const button = document.createElement('button');
+    button.className = 'outline-item';
+    button.style.setProperty('--level', heading.tag[1] - 1);
+    const number = document.createElement('span');
+    number.className = 'outline-number';
+    number.textContent = heading.meta.number;
+    const title = document.createElement('span');
+    title.textContent = doc.tokens[index + 1]?.content || '見出し';
+    button.append(number, title);
+    button.addEventListener('click', () => {
+      jumpToLine(heading.map[0] + 1);
+      document.getElementById(`rd-section-${heading.meta.number}`)?.scrollIntoView({ block: 'nearest' });
+    });
+    outline.append(button);
+  }
+  if (!outline.childElementCount) {
+    const label = document.createElement('p');
+    label.textContent = '# で見出しを追加';
+    label.className = 'muted outline-empty';
+    outline.append(label);
+  }
+}
+
+function jumpToLine(number) {
+  const { from } = view.state.doc.line(Math.min(number, view.state.doc.lines));
+  view.dispatch({ selection: { anchor: from }, effects: EditorView.scrollIntoView(from, { y: 'center' }) });
+  view.focus();
+}
+
+function showDiagnostics(diagnostics, issues) {
+  const list = byId('diagnostics');
+  const button = byId('diagnostic-button');
+  const entries = [...diagnostics, ...issues.map((message) => ({ message }))];
+  button.innerHTML = entries.length ? `${icon('alert')} ${entries.length} 件の確認事項` : `${icon('check')} 確認事項なし`;
+  button.classList.toggle('has-issues', entries.length > 0);
+  button.disabled = !entries.length;
+  if (!entries.length) {
+    list.hidden = true;
+    button.setAttribute('aria-expanded', 'false');
+  }
+  list.replaceChildren();
+  for (const { line, message } of entries) {
+    const entry = document.createElement(line ? 'button' : 'p');
+    entry.textContent = line ? `${line} 行 · ${message}` : message;
+    if (line) entry.addEventListener('click', () => jumpToLine(line));
+    list.append(entry);
+  }
+}
+
+function refresh(force = false, layoutChanged = false) {
+  clearTimeout(timer);
+  const changed = syncModel(force);
+  if (!changed && !layoutChanged) return activeLayout;
+  const revision = ++generation;
+  const doc = model;
+  showOutline(doc);
+  const html = renderReport(doc, { resolveImage });
+  activeLayout = layOutReport(html, staging, preview, () => revision === generation).then((result) => {
+    if (!result || revision !== generation) return;
+    byId('page-count').textContent = `${result.pages} ページ`;
+    showDiagnostics(doc.diagnostics, result.issues);
+  }).catch((error) => {
+    if (revision === generation) showDiagnostics(doc.diagnostics, ['プレビューの組版に失敗しました。']);
+    console.error(error);
+  });
+  return activeLayout;
+}
+
+function queueRefresh(force = false) {
+  clearTimeout(timer);
+  timer = setTimeout(() => refresh(force), force ? 0 : 160);
+}
+
+function completeAtCursor() {
+  if (view.composing) return false;
+  const doc = parseReport(view.state.doc.toString());
+  const edit = completeRelative(doc, view.state.selection.main.head);
+  if (!edit) return false;
+  view.dispatch(edit);
+  return true;
+}
+
+function replaceDocument(source, name) {
+  internal = true;
+  const doc = parseReport(source);
+  view.setState(EditorState.create({ doc: doc.source, extensions: editorExtensions }));
+  internal = false;
+  model = doc;
+  pending = ChangeSet.empty(doc.source.length);
+  skipAutomation = false;
+  fileName = name;
+  saveDraft();
+  showCaret(view.state);
+  refresh(true, true);
+}
+
+function saveFile() {
+  syncModel(true);
+  const blob = new Blob([view.state.doc.toString()], { type: 'text/plain;charset=utf-8' });
+  const link = document.createElement('a');
+  const url = URL.createObjectURL(blob);
+  link.href = url;
+  link.download = fileName;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+  refresh(true, true);
+}
+
+async function printReport() {
+  const button = byId('print');
+  if (button.disabled) return;
+  button.disabled = true;
+  try {
+    await refresh(true, true);
+    let latest = activeLayout;
+    await latest;
+    while (latest !== activeLayout) {
+      latest = activeLayout;
+      await latest;
+    }
+    window.print();
+  } finally {
+    button.disabled = false;
+  }
+}
+
+function insertBlock(block) {
+  const { from, to } = view.state.selection.main;
+  const doc = view.state.doc;
+  const before = doc.sliceString(0, from);
+  const after = doc.sliceString(to);
+  const prefix = !before || before.endsWith('\n\n') ? '' : before.endsWith('\n') ? '\n' : '\n\n';
+  const suffix = !after || after.startsWith('\n\n') ? '\n' : after.startsWith('\n') ? '\n' : '\n\n';
+  view.dispatch({ changes: { from, to, insert: prefix + block + suffix }, selection: { anchor: from + prefix.length + block.length } });
+  view.focus();
+}
+
+const blockTemplates = {
+  heading: '## 見出し',
+  table: '項目 | 値\nA | 10\nB | 20\ntbl: 測定結果',
+  equation: 'E = mc^2',
+  page: '<bp />',
+};
+document.querySelector('.editor-toolbar').addEventListener('click', (event) => {
+  const kind = event.target.closest('[data-insert]')?.dataset.insert;
+  if (kind === 'image') byId('image-input').click();
+  else if (blockTemplates[kind]) insertBlock(blockTemplates[kind]);
+});
+
+function loadAssets(files, folder = false) {
+  if (folder) {
+    for (const url of assets.values()) URL.revokeObjectURL(url);
+    assets.clear();
+  }
+  for (const file of files) {
+    if (!file.type.startsWith('image/') && !/\.(png|jpe?g|svg|gif|webp|avif|bmp|ico)$/i.test(file.name)) continue;
+    const key = folder ? file.webkitRelativePath.split('/').slice(1).join('/') : file.name;
+    if (!key) continue;
+    if (assets.has(key)) URL.revokeObjectURL(assets.get(key));
+    assets.set(key, URL.createObjectURL(file));
+  }
+  byId('asset-status').textContent = `${assets.size} 件の画像を読み込み済み`;
+  refresh(false, true);
+}
+
+byId('new-file').onclick = () => replaceDocument('# タイトル\n\n', '新規レポート.rd');
+byId('load-example').onclick = () => replaceDocument(example, '実験レポート.rd');
+byId('open-file').onclick = () => byId('document-input').click();
+byId('document-input').onchange = async (event) => {
+  const [file] = event.target.files;
+  if (!file) return;
+  try { replaceDocument((await file.text()).replace(/^\uFEFF/u, ''), file.name); }
+  catch { byId('save-status').textContent = '原稿を開けませんでした'; }
+  event.target.value = '';
+};
+byId('asset-folder').onclick = () => byId('folder-input').click();
+byId('folder-input').onchange = (event) => {
+  if (event.target.files.length) loadAssets(event.target.files, true);
+  event.target.value = '';
+};
+byId('image-input').onchange = (event) => {
+  const [file] = event.target.files;
+  if (!file) return;
+  loadAssets([file]);
+  const path = encodeURIComponent(file.name);
+  insertBlock(`![${file.name.replace(/\.[^.]+$/, '').replace(/[\\\[\]]/g, '\\$&')}](${path})`);
+  event.target.value = '';
+};
+byId('save-file').onclick = saveFile;
+byId('print').onclick = printReport;
+byId('diagnostic-button').onclick = (event) => {
+  const list = byId('diagnostics');
+  list.hidden = !list.hidden;
+  event.currentTarget.setAttribute('aria-expanded', String(!list.hidden));
+};
+
+const referenceButton = byId('references');
+const referenceMenu = byId('reference-menu');
+function closeReferenceMenu() {
+  referenceMenu.hidden = true;
+  referenceButton.setAttribute('aria-expanded', 'false');
+}
+referenceButton.onclick = () => {
+  if (!referenceMenu.hidden) return closeReferenceMenu();
+  const doc = parseReport(view.state.doc.toString());
+  referenceMenu.replaceChildren();
+  for (const target of doc.targets) {
+    const button = document.createElement('button');
+    button.textContent = [target.label, target.caption || target.id].filter(Boolean).join('  ');
+    button.onclick = () => {
+      if (doc.source !== view.state.doc.toString()) return closeReferenceMenu();
+      const { from, to } = view.state.selection.main;
+      const edit = insertReference(doc, target, from, to);
+      if (edit) view.dispatch(edit);
+      closeReferenceMenu();
+      view.focus();
+    };
+    referenceMenu.append(button);
+  }
+  if (!doc.targets.length) referenceMenu.textContent = '参照できる図・表・式がありません。';
+  referenceMenu.hidden = false;
+  referenceButton.setAttribute('aria-expanded', 'true');
+  referenceMenu.querySelector('button')?.focus();
+};
+document.addEventListener('pointerdown', (event) => {
+  if (!referenceMenu.contains(event.target) && !referenceButton.contains(event.target)) closeReferenceMenu();
+});
+document.addEventListener('keydown', (event) => {
+  if (event.key === 'Escape' && !referenceMenu.hidden) {
+    closeReferenceMenu();
+    referenceButton.focus();
+  }
+  if (event.defaultPrevented || (!event.ctrlKey && !event.metaKey)) return;
+  if (event.key.toLowerCase() === 'p') {
+    event.preventDefault();
+    printReport();
+  }
+  if (event.key.toLowerCase() === 's') {
+    event.preventDefault();
+    saveFile();
+  }
+});
+document.querySelector('.mobile-modes').addEventListener('click', (event) => {
+  const button = event.target.closest('[data-mode]');
+  if (!button) return;
+  workspace.dataset.mode = button.dataset.mode;
+  for (const candidate of event.currentTarget.children) candidate.setAttribute('aria-pressed', String(candidate === button));
+});
+
+new ResizeObserver(([entry]) => {
+  const zoom = Math.max(.28, Math.min(.86, (entry.contentRect.width - 2) / (210 * 96 / 25.4)));
+  preview.style.setProperty('--paper-zoom', String(zoom));
+}).observe(preview);
+
+saveDraft();
+showCaret(view.state);
+refresh(false, true);

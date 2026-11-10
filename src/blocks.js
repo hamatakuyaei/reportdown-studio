@@ -1,0 +1,283 @@
+export const kinds = { fig: '図', tbl: '表', eq: '式' };
+export const aliases = { f: 'fig', t: 'tbl', e: 'eq', c: 'cite', 図: 'fig', 表: 'tbl', 式: 'eq' };
+export const canonicalKind = (kind) => aliases[kind] ?? kind;
+
+const imagePattern = /^!\[((?:\\.|[^\]\\])*)\]\(\s*(<[^<>\n]+>|(?:\\.|[^\s()\\]|\([^()]*\))+)(?:\s+"[^"]*")?\s*\)$/u;
+const captionPattern = /^(fig|図題|図|tbl|表)\s*[:：]\s*(.*)$/u;
+const identifierPattern = /\s*\{(fig|tbl|eq|f|t|e)\s*[:：]\s*([^{}\s]+)\}\s*$/u;
+const citationDefinition = /^[-*+]\s+\(\s*@(?:cite|c)\s*[:：]\s*([^\s,)]+)\s*\)\s+(.+)$/u;
+const pageBreak = /^<bp\s*\/?>\s*$/iu;
+export const mathRelation = /[=≈≃≅≠≤≥<>]|\\(?:approx|simeq|sim|equiv|ne|neq|le|leq|ge|geq|lt|gt)\b/u;
+
+function isBareEquation(text) {
+  const math = text.replace(/\\(?:text|textrm|operatorname)\{[^{}]*\}/gu, 'x');
+  if (!/^[\p{Script=Latin}\p{Script=Greek}\d\s\\{}()[\],.!'+*/=<>^_&≈≃≅≠≤≥±×÷−-]+$/u.test(math)) return false;
+  if (!/[\p{L}\d]/u.test(math) || /^(?:[>*_]|[-+]\s|\d+[.)]\s)|<[a-z][^>]*>|\]\s*\(|\/\/|\b[\w-]+\.[a-z]{2,}\b|==/iu.test(math)) return false;
+  return mathRelation.test(math)
+    || /[\p{L}\d})\]]\s*(?:\^|_\{)|\\[a-z]+\b|[±×÷−]/iu.test(math)
+    || /(?:^|[\s(])(?:\d+(?:\.\d+)?|\p{L})\s*[+*/-]\s*(?:\d+(?:\.\d+)?|\p{L})(?=$|[\s)])/u.test(math);
+}
+
+function withIdentifier(text, kind) {
+  const match = identifierPattern.exec(text);
+  if (match && canonicalKind(match[1]) === kind) {
+    return { text: text.slice(0, match.index).trim(), id: match[2] };
+  }
+  return { text: text.trim() };
+}
+
+function image(text, md) {
+  const { text: body, id } = withIdentifier(text, 'fig');
+  const match = imagePattern.exec(body);
+  if (!match) return null;
+  const path = md.utils.unescapeAll(match[2].replace(/^<|>$/g, ''));
+  const alt = md.utils.unescapeAll(match[1]);
+  return { alt, path, id };
+}
+
+export function pipeCells(line) {
+  const cells = [''];
+  let code = 0;
+  let separators = 0;
+  for (let index = 0; index < line.length; index++) {
+    const character = line[index];
+    if (character === '\\' && index + 1 < line.length) {
+      cells[cells.length - 1] += character + line[++index];
+    } else if (character === '`' || character === '$') {
+      let end = index + 1;
+      while (line[end] === character) end++;
+      const marker = character === '`' ? end - index : -(end - index);
+      if (code === marker) code = 0;
+      else if (!code && line.indexOf(line.slice(index, end), end) !== -1) code = marker;
+      cells[cells.length - 1] += line.slice(index, end);
+      index = end - 1;
+    } else if (character === '|' && !code) {
+      cells.push('');
+      separators++;
+    } else {
+      cells[cells.length - 1] += character;
+    }
+  }
+  if (!separators) return null;
+  if (!cells[0].trim() && line.trimStart().startsWith('|')) cells.shift();
+  if (!cells.at(-1)?.trim() && line.trimEnd().endsWith('|')) cells.pop();
+  return cells.length ? cells.map((cell) => cell.trim()) : null;
+}
+
+export function delimitedRows(source, delimiter) {
+  const rows = [];
+  let row = [];
+  let value = '';
+  let quoted = false;
+  for (let index = 0; index < source.length; index++) {
+    const character = source[index];
+    if (quoted && character === '"') {
+      if (source[index + 1] === '"') {
+        value += '"';
+        index++;
+      } else {
+        quoted = false;
+      }
+    } else if (!quoted && character === '"' && !value.trim()) {
+      value = '';
+      quoted = true;
+    } else if (!quoted && (character === delimiter || character === '\n')) {
+      row.push(value.trim());
+      value = '';
+      if (character === '\n') {
+        rows.push(row);
+        row = [];
+      }
+    } else {
+      value += character;
+    }
+  }
+  if (row.length || value || !rows.length) rows.push([...row, value.trim()]);
+  return { rows, quoted };
+}
+
+function layoutTable(rows, alignment, warn) {
+  const occupied = rows.map(() => new Set());
+  const result = rows.map((row, rowIndex) => {
+    let column = 0;
+    return row.map((raw) => {
+      const attrs = /\s*\{((?:[rc]=\d+\s*){1,2})\}\s*$/.exec(raw);
+      const span = Object.fromEntries(Array.from(attrs?.[1].matchAll(/([rc])=(\d+)/g) ?? [], ([, key, size]) => [key, Number(size)]));
+      const rowspan = Math.max(1, Math.min(span.r ?? 1, rows.length - rowIndex));
+      const colspan = Math.max(1, Math.min(span.c ?? 1, 100));
+      if (rowspan !== (span.r ?? 1) || colspan !== (span.c ?? 1)) warn('セルの結合範囲を表の境界に合わせました。');
+      while (Array.from({ length: colspan }, (_, offset) => column + offset).some((position) => occupied[rowIndex].has(position))) column++;
+      for (let r = rowIndex; r < rowIndex + rowspan; r++) {
+        for (let c = column; c < column + colspan; c++) occupied[r].add(c);
+      }
+      const cell = { text: attrs ? raw.slice(0, attrs.index) : raw, rowspan, colspan, column, alignment: alignment[column] };
+      column += colspan;
+      return cell;
+    });
+  });
+  const width = Math.max(0, ...occupied.map((row) => row.size ? Math.max(...row) + 1 : 0));
+  return result.map((row, index) => {
+    for (let column = 0; column < width; column++) {
+      if (!occupied[index].has(column)) row.push({ text: '', rowspan: 1, colspan: 1, column, alignment: alignment[column] });
+    }
+    return row.sort((left, right) => left.column - right.column);
+  });
+}
+
+export function blocks(md) {
+  md.disable('table');
+
+  function reportBlock(state, start, end, silent) {
+    const line = (index) => state.src.slice(state.bMarks[index] + state.tShift[index], state.eMarks[index]).trimEnd();
+    const first = line(start);
+    const warn = (message) => state.env.diagnostics.push({ line: start + 1, message });
+    const emit = (type, next, meta = {}) => {
+      if (silent) return true;
+      const token = state.push(type, '', 0);
+      token.block = true;
+      token.map = [start, next];
+      token.meta = meta;
+      state.line = next;
+      return true;
+    };
+    const table = (next, rows, alignment, caption, idLine) => {
+      if (silent) return true;
+      return emit('rd_table', next, { ...caption, caption: caption.text, kind: 'tbl', idLine, rows: layoutTable(rows, alignment, warn) });
+    };
+    const skipBlank = (index) => {
+      while (index < end && state.isEmpty(index)) index++;
+      return index;
+    };
+
+    if (first.startsWith('<!+')) {
+      let next = start;
+      while (next < end && !line(next).includes('+>')) next++;
+      if (next < end && /\+>\s*\S/.test(line(next))) return false;
+      if (!silent && next === end) warn('コメントの閉じ記号 +> がありません。');
+      return emit('rd_comment', Math.min(next + 1, end));
+    }
+    if (pageBreak.test(first)) return emit('rd_page_break', start + 1);
+
+    const reference = citationDefinition.exec(first);
+    if (reference) return emit('rd_citation_definition', start + 1, { id: reference[1], text: reference[2] });
+
+    const fence = /^(`{3,}|~{3,})(csv|tsv|mermaid)(?:\s*[:：]\s*(.*))?\s*$/u.exec(first);
+    if (fence) {
+      const closing = new RegExp(`^${fence[1][0]}{${fence[1].length},}\\s*$`);
+      let next = start + 1;
+      while (next < end && !closing.test(line(next))) next++;
+      if (silent) return true;
+      if (next === end) warn('コードフェンスの閉じ記号がありません。');
+      const content = state.getLines(start + 1, next, state.sCount[start], false).replace(/\n$/, '');
+      const after = Math.min(next + 1, end);
+      if (fence[2] === 'mermaid') {
+        const { text: caption, id } = withIdentifier(fence[3] ?? '', 'fig');
+        return emit('rd_mermaid', after, { kind: caption || id ? 'fig' : null, caption, id, idLine: start, content });
+      }
+      const { rows, quoted } = delimitedRows(content, fence[2] === 'tsv' ? '\t' : ',');
+      if (quoted) warn('区切り表の引用符が閉じられていません。');
+      return table(after, rows, [], withIdentifier(fence[3] ?? '', 'tbl'), start);
+    }
+
+    if (first === '$$' || /^\$\$.+\$\$(?:\s*\{.*\})?$/u.test(first)) {
+      let next = start;
+      let closing = first.slice(2);
+      let content = '';
+      if (first === '$$') {
+        next++;
+        while (next < end && !/^\$\$(?:\s*\{[^{}]*\})?\s*$/.test(line(next))) next++;
+        if (!silent && next === end) warn('数式の閉じ記号 $$ がありません。');
+        closing = next < end ? line(next).slice(2) : '';
+        content = state.getLines(start + 1, next, state.sCount[start], false).trim();
+      } else {
+        const split = closing.lastIndexOf('$$');
+        content = closing.slice(0, split).trim();
+        closing = closing.slice(split + 2);
+      }
+      return emit('rd_equation', Math.min(next + 1, end), { kind: 'eq', id: withIdentifier(closing, 'eq').id, idLine: next < end ? next : null, content });
+    }
+
+    // An unmarked equation can occupy its own paragraph, but cannot interrupt prose.
+    if (!silent) {
+      const parts = [];
+      let id;
+      let next = start;
+      while (next < end && !state.isEmpty(next) && state.sCount[next] >= state.blkIndent) {
+        const row = withIdentifier(line(next), 'eq');
+        if (id || !isBareEquation(row.text)) break;
+        parts.push(row.text);
+        id = row.id;
+        next++;
+      }
+      if (parts.length && (next === end || state.isEmpty(next) || state.sCount[next] < state.blkIndent)) {
+        return emit('rd_equation', next, { kind: 'eq', bare: true, id, idLine: next - 1, content: parts.join('\n') });
+      }
+    }
+
+    const caption = captionPattern.exec(first);
+    if (caption && ['fig', '図題', '図'].includes(caption[1])) {
+      let next = skipBlank(start + 1);
+      const images = [];
+      while (next < end) {
+        const subfigure = /^\(([a-z])\)\s+(.+)$/.exec(line(next));
+        if (!subfigure) break;
+        const entry = image(subfigure[2], md);
+        if (!entry) break;
+        const label = String.fromCharCode(97 + images.length);
+        if (!silent && subfigure[1] !== label) warn(`小図の記号は (${label}) の順に記述してください。`);
+        images.push({ ...entry, label: subfigure[1] });
+        next++;
+      }
+      if (images.length) {
+        const { text, id } = withIdentifier(caption[2], 'fig');
+        return emit('rd_figure', next, { kind: 'fig', caption: text, id, idLine: start, images });
+      }
+    }
+
+    const entry = image(first, md);
+    if (entry) {
+      return emit('rd_figure', start + 1, { kind: 'fig', caption: entry.alt, id: entry.id, idLine: start, images: [entry] });
+    }
+
+    const rows = [];
+    const tableCaption = (match) => match && ['tbl', '表'].includes(match[1]);
+    let idLine = null;
+    let tableLabel = { text: '' };
+    let next = start;
+    if (tableCaption(caption)) {
+      idLine = start;
+      tableLabel = withIdentifier(caption[2], 'tbl');
+      next = skipBlank(start + 1);
+    }
+    const tableStart = next;
+    while (next < end && !/^(?:#{1,6}\s|>|[-*+]\s|\d+[.)]\s|`{3,}|~{3,})/.test(line(next))) {
+      const row = next === tableStart && idLine === null ? withIdentifier(line(next), 'tbl') : { text: line(next) };
+      const cells = pipeCells(row.text);
+      if (!cells) break;
+      if (row.id) tableLabel.id = row.id;
+      rows.push(cells);
+      next++;
+    }
+    if (!rows.length || (rows.length === 1 && idLine === null)) return false;
+
+    const delimiter = rows[1]?.every((cell) => /^:?-{3,}:?$/.test(cell));
+    const alignment = delimiter ? rows.splice(1, 1)[0].map((cell) => {
+      if (cell.endsWith(':')) return cell.startsWith(':') ? 'center' : 'right';
+      return cell.startsWith(':') ? 'left' : null;
+    }) : [];
+    if (idLine === null) {
+      const afterTable = skipBlank(next);
+      const afterCaption = afterTable < end && captionPattern.exec(line(afterTable));
+      if (tableCaption(afterCaption)) {
+        idLine = afterTable;
+        tableLabel = withIdentifier(afterCaption[2], 'tbl');
+        next = afterTable + 1;
+      } else {
+        idLine = tableStart;
+      }
+    }
+    return table(next, rows, alignment, tableLabel, idLine);
+  }
+
+  md.block.ruler.before('fence', 'reportdown', reportBlock, { alt: ['paragraph', 'reference', 'blockquote', 'list'] });
+}

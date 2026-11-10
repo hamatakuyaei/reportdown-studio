@@ -1,0 +1,84 @@
+.rd-layout { --paper-width: 210mm; --paper-height: 297mm; --paper-x: 19mm; --paper-y: 18mm; }
+#preview { flex: 1; min-height: 0; overflow: auto; background: var(--canvas); padding: 20px; }
+#preview .rd-layout { width: max-content; margin-inline: auto; }
+.staging { position: fixed; top: 0; left: -20000px; visibility: hidden; pointer-events: none; }
+.rd-sheet { position: relative; width: var(--paper-width); min-height: var(--paper-height); padding: var(--paper-y) var(--paper-x); background: #fff; }
+#preview .rd-sheet { margin-bottom: 18px; box-shadow: 0 2px 10px #30486822; }
+.rd-page-number { position: absolute; top: 6mm; right: var(--paper-x); color: #414141; font-size: 9pt; }
+.rd-content {
+  display: flow-root;
+  height: calc(var(--paper-height) - 2 * var(--paper-y) - 1mm);
+  color: #171717;
+  font: 11pt / 1.65 "Yu Mincho", "Hiragino Mincho ProN", "Noto Serif CJK JP", "MS PMincho", serif;
+  line-break: strict;
+  overflow-wrap: anywhere;
+}
+.rd-oversized .rd-content { height: auto; }
+.rd-content :is(h1, h2, h3, h4, h5, h6) {
+  font-family: "Yu Gothic UI", "Hiragino Kaku Gothic ProN", sans-serif;
+  line-height: 1.35; font-weight: 700; margin: 1.15em 0 .52em;
+}
+.rd-content h1 { font-size: 19pt; }
+.rd-content h2 { font-size: 14pt; }
+.rd-content h3 { font-size: 12pt; }
+.rd-content :is(h4, h5, h6) { font-size: 11pt; }
+.rd-content > .rd-keep-heading:first-child > :first-child { margin-top: 0; }
+.rd-heading-number { margin-inline-end: .6em; font-variant-numeric: tabular-nums; }
+.rd-keep-heading { display: flow-root; }
+.rd-content p { margin: 0 0 .65em; }
+.rd-content a { color: #244395; text-underline-offset: 2px; }
+.rd-content .rd-ref { text-decoration: none; }
+.rd-content .rd-ref:hover { text-decoration: underline; }
+.rd-unresolved, .rd-diagram-error { color: #9a251e; }
+.rd-content blockquote { margin: .8em 0; padding: 0 0 0 .9em; border-left: 2px solid #aaa; }
+.rd-content pre { margin: 1em 0; padding: 8px; background: #f4f5f7; font-size: 9pt; white-space: pre-wrap; }
+.rd-content img { max-width: 100%; height: auto; }
+.rd-content :is(.rd-figure, .rd-table, .rd-equation) { text-align: center; margin: 1lh 0; }
+.rd-content figcaption, .rd-content caption { text-align: center; font-size: 10pt; }
+.rd-content figcaption { margin-top: .45em; }
+.rd-content caption { caption-side: top; margin-bottom: .45em; }
+.rd-images { display: flex; align-items: start; justify-content: center; flex-wrap: wrap; gap: 12px; }
+.rd-images img { display: block; margin: auto; max-height: 190mm; object-fit: contain; }
+.rd-subfigure { flex: 1 1 25%; min-width: 0; max-width: 100%; font-size: 9pt; }
+.rd-subfigure img { max-height: 100mm; }
+.rd-diagram { max-width: 100%; }
+.rd-diagram svg { display: block; width: auto; height: auto; max-width: 100%; max-height: 185mm; margin-inline: auto; }
+.rd-content table { border-collapse: collapse; margin: 0 auto; font-size: 10.5pt; max-width: 100%; }
+.rd-content :is(th, td) { border: .4pt solid #555; padding: .22em .85em; }
+.rd-content th { font-weight: 700; }
+.rd-align-left { text-align: left; }
+.rd-align-right { text-align: right; }
+.rd-align-center { text-align: center; }
+.rd-equation { display: grid; grid-template-columns: 3.5em minmax(0, 1fr) 3.5em; align-items: end; }
+.rd-equation-math { grid-column: 2; }
+.rd-equation-number { grid-column: 3; text-align: right; line-height: 1.2; }
+.rd-equation .katex-display { margin: 0; }
+.rd-content ul, .rd-content ol { padding-left: 1.9em; }
+.rd-content :is(.rd-numbered-list, .rd-bibliography) { padding-left: 3em; }
+:is(.rd-numbered-list, .rd-bibliography) > li::marker { content: "(" counter(list-item) ")\2002"; }
+.rd-citation { line-height: 0; }
+
+@media screen {
+  #preview .rd-layout { zoom: var(--paper-zoom, .62); }
+  @media (max-width: 640px) { #preview { padding: 12px; } }
+}
+
+@page {
+  size: A4;
+  margin: 18mm 19mm;
+  @top-right { content: counter(page); font: 9pt serif; }
+}
+
+@media print {
+  :root, body { background: #fff; }
+  #app, .workspace, .workspace .preview-panel, #preview, #preview .rd-layout { display: block; height: auto; min-height: 0; width: auto; margin: 0; padding: 0; overflow: visible; background: transparent; }
+  #preview:focus-visible { outline: none; }
+  .app-header, .sidebar, .source-panel, .panel-heading, .statusbar, .mobile-modes, .staging, .rd-page-number { display: none !important; }
+  #preview .rd-sheet { width: auto; min-height: 0; margin: 0; padding: 0; box-shadow: none; }
+  .rd-sheet + .rd-sheet { break-before: page; }
+  .rd-content { height: auto; }
+  .rd-content :is(.rd-keep-heading, .rd-figure, .rd-table, .rd-equation, p) { break-inside: avoid; }
+  .rd-oversized .rd-content :is(.rd-keep-heading, .rd-figure, .rd-table, .rd-equation, p) { break-inside: auto; }
+  .rd-content :is(h1, h2, h3, h4, h5, h6) { break-after: avoid; }
+  .rd-content a { color: inherit; }
+}
