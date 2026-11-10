@@ -1,6 +1,6 @@
 # ReportDown Studio
 
-Markdown をベースにした理工系レポート用の言語と、ローカルで動く専用エディタです。原稿を編集すると、隣のペインに A4 の組版結果が表示されます。初回は操作を試せる実験レポートが開きます。
+Markdown をベースにした理工系レポート用の言語と、ブラウザーで動く専用エディタです。原稿を編集すると、隣のペインに A4 の組版結果が表示されます。初回は操作を試せる実験レポートが開きます。
 
 ## 起動
 
@@ -20,6 +20,20 @@ npm.cmd run dev -- --open
 3. **原稿を保存**で編集可能な原稿をダウンロードできます。**PDF 出力**で印刷画面を開き、保存先に **PDF に保存** を指定します。
 
 下書きはブラウザー内に自動保存されます。ローカル画像は選択したセッション中に使えます。再度開くときは素材フォルダーを読み込んでください。
+
+## GitHub で原稿を管理
+
+1. [GitHub で Fine-grained personal access token を作成](https://github.com/settings/personal-access-tokens/new)します。**Only select repositories** で原稿用の非公開リポジトリを選び、**Repository permissions → Contents** を **Read and write** に設定します。[GitHub の手順](https://docs.github.com/en/authentication/keeping-your-account-and-data-secure/managing-your-personal-access-tokens#creating-a-fine-grained-personal-access-token)
+2. エディタ上部の **GitHub** を開き、リポジトリ、`reports/実験レポート.rd` のような原稿パス、トークンを入力します。初期の保存先は [hamatakuyaei/reportdown-reports](https://github.com/hamatakuyaei/reportdown-reports) です。
+3. **GitHub に保存**で既定ブランチにコミットします。既存の原稿を更新するときは **GitHub から開く**で読み込んでから編集してください。開いた後に別の端末などから更新された場合は、現在の原稿を手元に保存してから最新版を開き直します。
+
+原稿とトークンはブラウザーから GitHub に直接送信されます。トークンは開いているタブ内にのみ保持します。GitHub に保存する対象は UTF-8 の原稿（1 MiB 以内）です。画像や PDF を Git で管理するときは別途リポジトリに追加してください。
+
+## Cloudflare Workers に配備
+
+[公開版の ReportDown Studio](https://reportdown-studio.rpiuser1923.workers.dev/)
+
+Wrangler で Cloudflare にログインした環境で `npm.cmd run deploy` を実行します。Workers Static Assets に配備されるのは `dist/` のアプリのみです。開いた原稿や画像、ブラウザーの下書きはビルドに含まれません。[Workers Static Assets](https://developers.cloudflare.com/workers/static-assets/)
 
 ## 記法の例
 

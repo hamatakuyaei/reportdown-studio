@@ -9,6 +9,7 @@ import { parseReport, renderReport } from './reportdown.js';
 import { bindNumbers, completeRelative, insertReference, renameReferences } from './references.js';
 import { layOutReport } from './layout.js';
 import { example } from './example.js';
+import { connectGitHub } from './github.js';
 
 const icons = {
   logo: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v5h4M9 12h6m-6 4h6"/>',
@@ -22,6 +23,7 @@ const icons = {
   figure: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m3 16 5-5 4 4 3-3 6 6"/><circle cx="16" cy="9" r="1"/>',
   table: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 10v10m6-10v10"/>',
   link: '<path d="M10 13a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-2 2m3 5a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l2-2"/>',
+  git: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="7" r="2"/><path d="M6 7v10m12-8c0 6-12 1-12 8"/>',
   check: '<path d="m5 12 4 4 10-10"/>',
   alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 3h.01"/>',
 };
@@ -34,6 +36,7 @@ document.querySelector('#app').innerHTML = `
       <button id="new-file" class="quiet" title="新規文書">${icon('new')}<span>新規</span></button>
       <button id="open-file" class="quiet" title="文書を開く">${icon('folder')}<span>開く</span></button>
       <button id="save-file" class="quiet" title="原稿を保存 (Ctrl+S)">${icon('save')}<span>原稿を保存</span></button>
+      <button id="github" class="quiet" title="GitHub で原稿を管理">${icon('git')}<span>GitHub</span></button>
       <button id="print" class="primary" title="印刷・PDF 保存 (Ctrl+P)">${icon('print')}<span>PDF 出力</span></button>
     </div>
   </header>
@@ -74,6 +77,17 @@ document.querySelector('#app').innerHTML = `
     <span id="save-status" class="muted" aria-live="polite"></span>
     <span id="caret" class="muted"></span>
   </footer>
+  <dialog id="github-dialog" aria-labelledby="github-title">
+    <div class="github-heading"><h2 id="github-title">GitHub で原稿を管理</h2><button id="github-close" class="quiet">閉じる</button></div>
+    <p>指定した非公開リポジトリの既定ブランチに、原稿をコミットします。</p>
+    <label>リポジトリ<input id="github-repo" placeholder="所有者/リポジトリ名" spellcheck="false" autocapitalize="off"></label>
+    <label>原稿パス<input id="github-path" placeholder="reports/実験レポート.rd" spellcheck="false" autocapitalize="off"></label>
+    <label>Fine-grained personal access token<input id="github-token" type="password" autocomplete="off" spellcheck="false"></label>
+    <p class="github-hint">対象リポジトリの <strong>Contents: Read and write</strong> が必要です。トークンはこのタブを閉じると消えます。</p>
+    <div class="github-help"><a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer">トークンを作成</a><button id="github-clear" class="quiet">トークンを消去</button></div>
+    <div class="github-actions"><button id="github-open" class="quiet">GitHub から開く</button><button id="github-save" class="primary">GitHub に保存</button></div>
+    <p id="github-status" role="status" aria-live="polite"></p><a id="github-commit" hidden target="_blank" rel="noopener noreferrer">GitHub でコミットを見る</a>
+  </dialog>
   <input type="file" id="document-input" accept=".rd,.md,.reportdown,.txt,text/plain" hidden>
   <input type="file" id="folder-input" webkitdirectory multiple hidden>
   <input type="file" id="image-input" accept="image/*" hidden>
@@ -87,11 +101,13 @@ const storageKey = 'reportdown.studio.draft.v1';
 const assets = new Map();
 let fileName = '実験レポート.rd';
 let initial = example;
+let githubBinding = null;
 try {
   const draft = JSON.parse(localStorage.getItem(storageKey));
   if (typeof draft?.source === 'string' && typeof draft?.fileName === 'string') {
     initial = draft.source;
     fileName = draft.fileName;
+    if (typeof draft.github?.repository === 'string' && typeof draft.github?.path === 'string') githubBinding = draft.github;
   }
 } catch { /* A fresh session can start without local storage. */ }
 
@@ -165,7 +181,7 @@ function showCaret(state) {
 function saveDraft() {
   byId('filename').textContent = fileName;
   try {
-    localStorage.setItem(storageKey, JSON.stringify({ fileName, source: view.state.doc.toString() }));
+    localStorage.setItem(storageKey, JSON.stringify({ fileName, source: view.state.doc.toString(), github: githubBinding }));
     byId('save-status').textContent = '下書きをこのブラウザーに保存済み';
   } catch {
     byId('save-status').textContent = '下書きの自動保存が利用できません';
@@ -298,7 +314,7 @@ function completeAtCursor() {
   return true;
 }
 
-function replaceDocument(source, name) {
+function replaceDocument(source, name, binding = null) {
   internal = true;
   const doc = parseReport(source);
   view.setState(EditorState.create({ doc: doc.source, extensions: editorExtensions }));
@@ -307,6 +323,7 @@ function replaceDocument(source, name) {
   pending = ChangeSet.empty(doc.source.length);
   skipAutomation = false;
   fileName = name;
+  githubBinding = binding;
   saveDraft();
   showCaret(view.state);
   refresh(true, true);
@@ -406,6 +423,82 @@ byId('image-input').onchange = (event) => {
 };
 byId('save-file').onclick = saveFile;
 byId('print').onclick = printReport;
+
+const githubDialog = byId('github-dialog');
+const githubStatus = byId('github-status');
+const githubTokenInput = byId('github-token');
+const githubCommit = byId('github-commit');
+let githubToken = '';
+let githubBusy = false;
+
+function showGitHubTokenState() {
+  githubTokenInput.placeholder = githubToken ? 'このタブで入力済み' : 'github_pat_…';
+  byId('github-clear').disabled = !githubToken && !githubTokenInput.value;
+}
+
+byId('github').onclick = () => {
+  const reportName = /\.(rd|reportdown|md)$/iu.test(fileName) ? fileName : `${fileName}.rd`;
+  byId('github-repo').value = githubBinding?.repository ?? 'hamatakuyaei/reportdown-reports';
+  byId('github-path').value = githubBinding?.path ?? `reports/${reportName}`;
+  githubStatus.textContent = '';
+  githubCommit.hidden = true;
+  showGitHubTokenState();
+  githubDialog.showModal();
+};
+byId('github-close').onclick = () => githubDialog.close();
+githubDialog.addEventListener('cancel', (event) => { if (githubBusy) event.preventDefault(); });
+githubTokenInput.addEventListener('input', showGitHubTokenState);
+byId('github-clear').onclick = () => {
+  githubToken = '';
+  githubTokenInput.value = '';
+  showGitHubTokenState();
+};
+
+async function useGitHub(action) {
+  if (githubBusy) return;
+  githubBusy = true;
+  const controls = [...githubDialog.querySelectorAll('input, button')];
+  for (const control of controls) control.disabled = true;
+  githubCommit.hidden = true;
+  githubStatus.classList.remove('github-error');
+  githubStatus.textContent = 'GitHub に接続しています…';
+  githubToken = githubTokenInput.value.trim() || githubToken;
+  githubTokenInput.value = '';
+  try {
+    const remote = await connectGitHub(byId('github-repo').value, byId('github-path').value, githubToken);
+    if (action === 'open') {
+      const { source, binding } = await remote.open();
+      replaceDocument(source, binding.path.split('/').at(-1), binding);
+      byId('save-status').textContent = 'GitHub から原稿を開きました';
+      githubDialog.close();
+      view.focus();
+    } else {
+      await refresh(true);
+      const { binding, url } = await remote.save(view.state.doc.toString(), githubBinding);
+      githubBinding = binding;
+      fileName = binding.path.split('/').at(-1);
+      saveDraft();
+      byId('save-status').textContent = 'GitHub に原稿を保存しました';
+      githubStatus.textContent = 'GitHub に保存しました。';
+      if (url) {
+        githubCommit.href = url;
+        githubCommit.hidden = false;
+      }
+    }
+  } catch (error) {
+    if (error.status === 401) githubToken = '';
+    githubStatus.classList.add('github-error');
+    githubStatus.textContent = error.message;
+  } finally {
+    githubBusy = false;
+    for (const control of controls) control.disabled = false;
+    showGitHubTokenState();
+  }
+}
+
+byId('github-open').onclick = () => useGitHub('open');
+byId('github-save').onclick = () => useGitHub('save');
+
 byId('diagnostic-button').onclick = (event) => {
   const list = byId('diagnostics');
   list.hidden = !list.hidden;

@@ -6,6 +6,7 @@
   "scripts": {
     "dev": "vite --host 127.0.0.1",
     "build": "vite build",
+    "deploy": "npm run build && wrangler deploy",
     "preview": "vite preview --host 127.0.0.1",
     "test": "node --test"
   },
@@ -19,6 +20,7 @@
     "mermaid": "12.3.0"
   },
   "devDependencies": {
-    "vite": "7.3.7"
+    "vite": "7.3.7",
+    "wrangler": "4.159.0"
   }
 }

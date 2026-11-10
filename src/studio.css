@@ -89,6 +89,27 @@ svg { width: 18px; height: 18px; flex: none; }
 .diagnostics { bottom: 100%; left: 8px; min-width: 210px; max-width: calc(100vw - 16px); font-size: 13px; }
 .diagnostics p { padding: 6px 8px; margin: 0; }
 
+#github-dialog {
+  width: min(460px, calc(100% - 24px)); max-height: calc(100% - 24px); overflow: auto;
+  color: var(--ink); border: 1px solid var(--line); border-radius: 12px; padding: 20px;
+  box-shadow: 0 18px 60px #2539573d;
+}
+#github-dialog::backdrop { background: #17243b60; }
+.github-heading, .github-actions, .github-help { display: flex; align-items: center; gap: 8px; }
+.github-heading, .github-help { justify-content: space-between; }
+.github-heading h2 { margin: 0; font-size: 17px; }
+#github-dialog p { margin: 10px 0; }
+#github-dialog label { display: grid; gap: 5px; margin-top: 12px; font-size: 13px; font-weight: 700; }
+#github-dialog input { min-width: 0; width: 100%; padding: 8px; border: 1px solid #a8b6ca; border-radius: 5px; font: inherit; font-weight: 400; }
+#github-dialog input:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#github-dialog a { color: var(--accent); }
+.github-hint, .github-help { color: var(--subtle); font-size: 12px; }
+.github-actions { justify-content: flex-end; margin-top: 12px; flex-wrap: wrap; }
+.github-actions .quiet { border: 1px solid var(--line); }
+#github-dialog button:disabled { opacity: .5; }
+#github-status:empty { display: none; }
+.github-error { color: #9a251e; }
+
 @media (max-width: 1050px) { .workspace { grid-template-columns: 150px minmax(285px, 1fr) minmax(300px, 1.15fr); } }
 @media (max-width: 820px) {
   .workspace { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
@@ -112,3 +133,4 @@ svg { width: 18px; height: 18px; flex: none; }
   .statusbar { padding-inline: 5px; gap: 4px; }
   #save-status { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 }
+@media (max-width: 360px) { .file-actions .quiet { padding-inline: 5px; } }
