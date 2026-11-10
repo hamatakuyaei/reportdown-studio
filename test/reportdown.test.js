@@ -92,6 +92,36 @@ R = \frac{V}{I}
   assert.equal((html.match(/class="rd-equation-number"/g) ?? []).length, 3);
 });
 
+test('unit notation renders upright with a space in inline and block equations', () => {
+  const source = [
+    '# 測定', '', '電圧 `12 [V]` と速度 $v = 1 [m/s^2]$。', '', '20 [°C]', '', '$$',
+    'p = 50 [%]', '$$', '', '[注記](details.md)',
+  ].join('\n');
+  const doc = parseReport(source);
+  const html = renderReport(doc);
+  assert.equal(doc.source, source);
+  assert.equal(doc.targets.length, 2);
+  assert.match(html, /12 \\mathrm\{\\space\{\[V\}\]\}/);
+  assert.match(html, /v = 1 \\mathrm\{\\space\{\[m\/s\^2\}\]\}/);
+  assert.match(html, /20 \\mathrm\{\\space\{\[°C\}\]\}/);
+  assert.match(html, /p = 50 \\mathrm\{\\space\{\[\\%\}\]\}/);
+  assert.match(html, /<mtext>\u00a0<\/mtext>.*?<mi mathvariant="normal">V<\/mi>/u);
+  assert.doesNotMatch(html, /katex-error/);
+});
+
+test('escaped brackets and TeX optional arguments are preserved in equations', () => {
+  const formula = String.raw`A\[i\] = \sqrt[3]{8} + \left[2\right]`;
+  const html = renderReport(parseReport('`' + formula + '`'));
+  assert.match(html, /A\\lbrack i\\rbrack/);
+  assert.match(html, /\\sqrt\[3\]\{8\}/);
+  assert.match(html, /\\left\[2\\right\]/);
+  assert.doesNotMatch(html, /\\mathrm|katex-error/);
+
+  const text = renderReport(parseReport('`' + String.raw`\text{測定 [V]}` + '`'));
+  assert.match(text, /<mi mathvariant="normal">V<\/mi>/);
+  assert.doesNotMatch(text, /katex-error/);
+});
+
 test('ordinary prose, code, Markdown links and tables retain their block types', () => {
   const doc = parseReport(`# 測定
 

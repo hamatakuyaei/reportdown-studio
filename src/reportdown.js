@@ -2,6 +2,7 @@ import MarkdownIt from 'markdown-it';
 import katex from 'katex';
 import { blocks, kinds, mathRelation } from './blocks.js';
 import { inlines } from './inline.js';
+import { rewriteMathUnits } from './math-units.js';
 
 const md = new MarkdownIt({ html: false, linkify: true }).use(blocks).use(inlines);
 const escape = md.utils.escapeHtml;
@@ -227,7 +228,8 @@ function alignMath(source, bare) {
 }
 
 function math(source, displayMode, bare = false) {
-  return katex.renderToString(displayMode ? alignMath(source, bare) : source, {
+  const tex = rewriteMathUnits(source);
+  return katex.renderToString(displayMode ? alignMath(tex, bare) : tex, {
     displayMode,
     throwOnError: false,
     strict: 'ignore',

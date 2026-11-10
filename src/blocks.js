@@ -1,3 +1,5 @@
+import { rewriteMathUnits } from './math-units.js';
+
 export const kinds = { fig: '図', tbl: '表', eq: '式' };
 export const aliases = { f: 'fig', t: 'tbl', e: 'eq', c: 'cite', 図: 'fig', 表: 'tbl', 式: 'eq' };
 export const canonicalKind = (kind) => aliases[kind] ?? kind;
@@ -10,10 +12,16 @@ const pageBreak = /^<bp\s*\/?>\s*$/iu;
 export const mathRelation = /[=≈≃≅≠≤≥<>]|\\(?:approx|simeq|sim|equiv|ne|neq|le|leq|ge|geq|lt|gt)\b/u;
 
 function isBareEquation(text) {
-  const math = text.replace(/\\(?:text|textrm|operatorname)\{[^{}]*\}/gu, 'x');
+  if (/\]\s*\(/u.test(text)) return false;
+  let hasUnit = false;
+  const math = rewriteMathUnits(text, () => {
+    hasUnit = true;
+    return ' ';
+  }).replace(/\\(?:text|textrm|operatorname)\{[^{}]*\}/gu, 'x').trim();
   if (!/^[\p{Script=Latin}\p{Script=Greek}\d\s\\{}()[\],.!'+*/=<>^_&≈≃≅≠≤≥±×÷−-]+$/u.test(math)) return false;
   if (!/[\p{L}\d]/u.test(math) || /^(?:[>*_]|[-+]\s|\d+[.)]\s)|<[a-z][^>]*>|\]\s*\(|\/\/|\b[\w-]+\.[a-z]{2,}\b|==/iu.test(math)) return false;
   return mathRelation.test(math)
+    || (hasUnit && /^(?:\p{L}|[+-]?(?:\d+(?:\.\d+)?|\.\d+)(?:e[+-]?\d+)?)$/iu.test(math))
     || /[\p{L}\d})\]]\s*(?:\^|_\{)|\\[a-z]+\b|[±×÷−]/iu.test(math)
     || /(?:^|[\s(])(?:\d+(?:\.\d+)?|\p{L})\s*[+*/-]\s*(?:\d+(?:\.\d+)?|\p{L})(?=$|[\s)])/u.test(math);
 }
