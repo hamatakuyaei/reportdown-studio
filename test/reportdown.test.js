@@ -53,12 +53,44 @@ test('CSV quotes and merged table cells survive typesetting', () => {
   assert.match(renderReport(doc), /<caption><strong>表1\.1/);
 });
 
-test('citations are ordered by first mention and hyphen lists continue within chapters', () => {
-  const doc = parseReport('# 概要\n\n研究 (@c:b, @cite:a)。\n\n- 一つ目\n\n説明\n\n- 二つ目\n\n# 文献\n\n- (@c:a) A\n- (@c:b) B\n\n- 先頭');
+test('citations are ordered by first mention and hyphen lists reset on heading change or explicit reset', () => {
+  const doc = parseReport(`# 概要
+
+研究 (@c:b, @cite:a)。
+
+- 一つ目
+
+説明
+
+- 二つ目
+
+## 詳細
+
+- サブ項目一
+- サブ項目二
+
+<reset/>
+
+- リセット一
+
+段落
+
+- {reset} インラインリセット一
+- インラインリセット二
+
+# 文献
+
+- (@c:a) A
+- (@c:b) B
+
+- 先頭`);
   const html = renderReport(doc);
   assert.deepEqual(doc.bibliography.map((entry) => entry.id), ['b', 'a']);
   assert.match(html, /rd-citation[^\n]*>1<\/a>, [^\n]*>2<\/a>/);
-  assert.deepEqual([...html.matchAll(/class="rd-numbered-list" start="(\d+)"/g)].map((match) => match[1]), ['1', '2', '1']);
+  assert.deepEqual([...html.matchAll(/class="rd-numbered-list" start="(\d+)"/g)].map((match) => match[1]), ['1', '2', '1', '1', '1', '1']);
+  assert.doesNotMatch(html, /\{reset\}|<reset/);
+  assert.match(html, /<li[^>]*value="1"[^>]*>インラインリセット一/);
+  assert.match(html, /<li[^>]*value="2"[^>]*>インラインリセット二/);
 });
 
 test('math, URLs, comments, code and page breaks coexist', () => {

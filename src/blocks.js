@@ -9,6 +9,7 @@ const captionPattern = /^(fig|図題|図|tbl|表)\s*[:：]\s*(.*)$/u;
 const identifierPattern = /\s*\{(fig|tbl|eq|f|t|e)\s*[:：]\s*([^{}\s]+)\}\s*$/u;
 const citationDefinition = /^[-*+]\s+\(\s*@(?:cite|c)\s*[:：]\s*([^\s,)]+)\s*\)\s+(.+)$/u;
 const pageBreak = /^<bp\s*\/?>\s*$/iu;
+const listReset = /^<reset\s*\/?>\s*$/iu;
 export const mathRelation = /[=≈≃≅≠≤≥<>]|\\(?:approx|simeq|sim|equiv|ne|neq|le|leq|ge|geq|lt|gt)\b/u;
 
 function isBareEquation(text) {
@@ -165,6 +166,7 @@ export function blocks(md) {
       return emit('rd_comment', Math.min(next + 1, end));
     }
     if (pageBreak.test(first)) return emit('rd_page_break', start + 1);
+    if (listReset.test(first)) return emit('rd_list_reset', start + 1);
 
     const reference = citationDefinition.exec(first);
     if (reference) return emit('rd_citation_definition', start + 1, { id: reference[1], text: reference[2] });

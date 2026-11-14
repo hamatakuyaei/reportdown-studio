@@ -46,13 +46,14 @@ function indexTargets(state) {
   let listNumber = 0;
   const listStack = [];
   let bibliography;
-  for (const token of tokens) {
+  for (let i = 0; i < tokens.length; i++) {
+    const token = tokens[i];
     if (token.type === 'heading_open') {
       const level = Number(token.tag[1]) - 1;
       if (level === 0) {
         for (const kind of Object.keys(counters)) counters[kind] = 0;
-        listNumber = 0;
       }
+      listNumber = 0;
       for (let index = 0; index < level; index++) heading[index] ||= 1;
       heading[level]++;
       heading.fill(0, level + 1);
@@ -60,6 +61,7 @@ function indexTargets(state) {
       token.attrSet('id', `rd-section-${token.meta.number}`);
       if (level === 0) token.attrJoin('class', 'rd-chapter');
     }
+    if (token.type === 'rd_list_reset') listNumber = 0;
     if (token.type === 'rd_citation_definition') {
       const entry = { ...token.meta, line: token.map[0] + 1, anchor: `rd-cite-${env.citations.size + 1}` };
       if (env.citations.has(entry.id)) {
@@ -72,14 +74,28 @@ function indexTargets(state) {
 
     if (token.type === 'bullet_list_open' || token.type === 'ordered_list_open') {
       const numbered = token.type === 'bullet_list_open' && token.markup === '-';
-      listStack.push(numbered);
+      listStack.push(numbered ? token : null);
       if (numbered) {
         token.tag = 'ol';
         token.attrSet('class', 'rd-numbered-list');
         token.attrSet('start', String(listNumber + 1));
       }
     }
-    if (token.type === 'list_item_open' && listStack.at(-1)) token.attrSet('value', String(++listNumber));
+    if (token.type === 'list_item_open' && listStack.at(-1)) {
+      for (let j = i + 1; j < tokens.length; j++) {
+        const inner = tokens[j];
+        if (inner.type === 'list_item_close' || inner.type === 'bullet_list_open' || inner.type === 'ordered_list_open') break;
+        if (inner.type === 'inline') {
+          if (/^\{reset\}(?:\s+|$)/u.test(inner.content)) {
+            inner.content = inner.content.replace(/^\{reset\}\s*/u, '');
+            listNumber = 0;
+            if (tokens[i - 1] === listStack.at(-1)) listStack.at(-1).attrSet('start', '1');
+          }
+          break;
+        }
+      }
+      token.attrSet('value', String(++listNumber));
+    }
     if (token.type === 'bullet_list_close' || token.type === 'ordered_list_close') {
       if (listStack.pop()) token.tag = 'ol';
     }
@@ -263,6 +279,7 @@ const blank = () => '';
 md.renderer.rules.rd_comment = blank;
 md.renderer.rules.rd_inline_comment = blank;
 md.renderer.rules.rd_citation_definition = blank;
+md.renderer.rules.rd_list_reset = blank;
 md.renderer.rules.rd_page_break = () => '<div class="rd-page-break" aria-label="改ページ"></div>\n';
 md.renderer.rules.rd_inline_break = () => '<span class="rd-page-break" aria-label="改ページ"></span>';
 md.renderer.rules.rd_math = (tokens, index) => math(tokens[index].content, false);

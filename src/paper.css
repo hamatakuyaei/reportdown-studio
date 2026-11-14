@@ -25,7 +25,8 @@
 .rd-content > .rd-keep-heading:first-child > :first-child { margin-top: 0; }
 .rd-heading-number { margin-inline-end: .6em; font-variant-numeric: tabular-nums; }
 .rd-keep-heading { display: flow-root; }
-.rd-content p { margin: 0 0 .65em; }
+.rd-content p { margin: 0 0 .65em; text-indent: 1em; }
+.rd-content li > p { text-indent: 0; }
 .rd-content a { color: #244395; text-underline-offset: 2px; }
 .rd-content .rd-ref { text-decoration: none; }
 .rd-content .rd-ref:hover { text-decoration: underline; }

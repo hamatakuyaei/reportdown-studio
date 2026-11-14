@@ -12,6 +12,7 @@ import { example } from './example.js';
 import { connectGitHub } from './github.js';
 import { readLocalFile, reportFileTypes, writeLocalFile } from './local-file.js';
 import { connectScroll } from './scroll-sync.js';
+import logoUrl from '../assets/Logo/Logo.svg';
 
 const icons = {
   logo: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v5h4M9 12h6m-6 4h6"/>',
@@ -33,7 +34,7 @@ const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColo
 
 document.querySelector('#app').innerHTML = `
   <header class="app-header">
-    <div class="brand"><div class="brand-mark">${icon('logo')}</div><div><strong>ReportDown</strong><span>STUDIO</span></div></div>
+    <div class="brand"><img class="brand-logo" src="${logoUrl}" alt="ReportDown Studio"></div>
     <div class="file-actions" aria-label="ファイル操作">
       <button id="new-file" class="quiet" title="新規文書">${icon('new')}<span>新規</span></button>
       <button id="open-file" class="quiet" title="文書を開く">${icon('folder')}<span>開く</span></button>
