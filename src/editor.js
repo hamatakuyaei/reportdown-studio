@@ -59,8 +59,7 @@ document.querySelector('#app').innerHTML = `
       </div>
       <div class="side-bottom">
         <div class="side-label">素材</div>
-        <button id="asset-folder" class="quiet">${icon('folder')} 素材フォルダー</button>
-        <div id="asset-status" class="muted">画像は原稿からの相対パスで参照</div>
+        <div id="asset-status" class="muted">ヘッダーの「開く」からフォルダーを読み込み</div>
         <button id="load-example" class="quiet">${icon('logo')} サンプルを開く</button>
       </div>
     </aside>
@@ -109,6 +108,11 @@ document.querySelector('#app').innerHTML = `
     <p id="lightbox-caption" class="lightbox-caption"></p>
   </dialog>
   <div id="asset-context-menu" class="context-menu" hidden><button id="asset-insert-new">図を新規挿入</button></div>
+  <dialog id="rd-picker-dialog" aria-labelledby="rd-picker-title">
+    <div class="github-heading"><h2 id="rd-picker-title">編集する原稿を選択</h2><button id="rd-picker-close" class="quiet">閉じる</button></div>
+    <p class="muted">フォルダー内に複数の原稿ファイルがあります。開くファイルを選んでください。</p>
+    <div id="rd-picker-list" class="rd-picker-list"></div>
+  </dialog>
   <input type="file" id="document-input" accept=".rd,.md,.reportdown,.txt,text/plain" hidden>
   <input type="file" id="folder-input" webkitdirectory multiple hidden>
   <input type="file" id="image-input" accept="image/*" hidden>
@@ -121,6 +125,7 @@ const workspace = document.querySelector('.workspace');
 const storageKey = 'reportdown.studio.draft.v1';
 const assets = new Map();
 const collapsedFolders = new Set();
+let currentDir = '';
 let fileName = '実験レポート.rd';
 let initial = example;
 let githubBinding = null;
@@ -287,17 +292,22 @@ function normalizeAssetPath(path) {
 
 function resolveImage(path) {
   if (/^(?:https?:|data:|blob:)/i.test(path)) return path;
-  return assets.get(normalizeAssetPath(path)) ?? path;
+  const normalized = normalizeAssetPath(path);
+  return assets.get(normalized) ?? (currentDir ? assets.get(currentDir + normalized) : undefined) ?? path;
 }
 
 function findFigureForAsset(doc, key) {
-  return doc.targets.find((target) => target.kind === 'fig' && target.images?.some((image) => normalizeAssetPath(image.path) === key)) ?? null;
+  return doc.targets.find((target) => target.kind === 'fig' && target.images?.some((image) => {
+    const normalized = normalizeAssetPath(image.path);
+    return normalized === key || (currentDir && currentDir + normalized === key);
+  })) ?? null;
 }
 
 function figureMarkdownForAsset(key) {
-  const file = key.split('/').at(-1) || key;
+  const rel = currentDir && key.startsWith(currentDir) ? key.slice(currentDir.length) : key;
+  const file = rel.split('/').at(-1) || rel;
   const alt = file.replace(/\.[^.]+$/, '').replace(/[\\\[\]]/g, '\\$&');
-  const path = key.split('/').map((segment) => encodeURIComponent(segment)).join('/');
+  const path = rel.split('/').map((segment) => encodeURIComponent(segment)).join('/');
   return `![${alt}](${path})`;
 }
 
@@ -334,7 +344,7 @@ function showFigures(doc) {
   container.replaceChildren();
   if (!assets.size) {
     const empty = document.createElement('p');
-    empty.textContent = '「素材フォルダー」またはツールバーの画像ボタンから図を読み込めます。';
+    empty.textContent = 'ヘッダーの「開く」からフォルダーを開くと、フォルダー内の画像が表示されます。';
     empty.className = 'muted outline-empty';
     container.append(empty);
     return;
@@ -530,7 +540,7 @@ function completeAtCursor() {
   return true;
 }
 
-function replaceDocument(source, name, binding = null, local = null) {
+function replaceDocument(source, name, binding = null, local = null, dir = '') {
   documentRevision++;
   internal = true;
   const doc = parseReport(source);
@@ -540,6 +550,7 @@ function replaceDocument(source, name, binding = null, local = null) {
   pending = ChangeSet.empty(doc.source.length);
   skipAutomation = false;
   fileName = name;
+  currentDir = dir;
   githubBinding = binding;
   localBinding = local;
   saveDraft();
@@ -646,7 +657,7 @@ function loadAssets(files, folder = false) {
     assets.clear();
   }
   for (const file of files) {
-    if (!file.type.startsWith('image/') && !/\.(png|jpe?g|svg|gif|webp|avif|bmp|ico)$/i.test(file.name)) continue;
+    if (!isImageFile(file, file.name)) continue;
     const key = folder ? file.webkitRelativePath.split('/').slice(1).join('/') : file.name;
     if (!key) continue;
     if (assets.has(key)) URL.revokeObjectURL(assets.get(key));
@@ -656,20 +667,105 @@ function loadAssets(files, folder = false) {
   refresh(false, true);
 }
 
+function isImageFile(file, name) {
+  return file?.type?.startsWith('image/') || /\.(png|jpe?g|svg|gif|webp|avif|bmp|ico)$/i.test(name);
+}
+
+const rdPickerDialog = byId('rd-picker-dialog');
+const rdPickerList = byId('rd-picker-list');
+byId('rd-picker-close').onclick = () => rdPickerDialog.close();
+
+async function collectDirectoryEntries(dirHandle, prefix = '') {
+  const entries = [];
+  for await (const [name, handle] of dirHandle.entries()) {
+    if (name === '.git' || name === 'node_modules') continue;
+    const key = prefix ? `${prefix}/${name}` : name;
+    if (handle.kind === 'directory') {
+      entries.push(...await collectDirectoryEntries(handle, key));
+    } else if (handle.kind === 'file') {
+      entries.push({ key, handle, file: null });
+    }
+  }
+  return entries;
+}
+
+async function openSelectedRdEntry(entry) {
+  const dir = entry.key.includes('/') ? entry.key.slice(0, entry.key.lastIndexOf('/') + 1) : '';
+  if (entry.handle) {
+    const { source, name, binding } = await readLocalFile(entry.handle);
+    replaceDocument(source, name, null, binding, dir);
+  } else {
+    const source = (await entry.file.text()).replace(/^\uFEFF/u, '');
+    replaceDocument(source, entry.key.split('/').at(-1), null, null, dir);
+  }
+  byId('save-status').textContent = 'フォルダーから原稿を開きました';
+}
+
+async function openFolderEntries(entries) {
+  for (const url of assets.values()) URL.revokeObjectURL(url);
+  assets.clear();
+  collapsedFolders.clear();
+
+  for (const entry of entries) {
+    const file = entry.file ?? (isImageFile(null, entry.key) ? await entry.handle.getFile() : null);
+    if (file && isImageFile(file, entry.key)) {
+      assets.set(entry.key, URL.createObjectURL(file));
+    }
+  }
+  byId('asset-status').textContent = `${assets.size} 件の画像を読み込み済み`;
+
+  const rdEntries = entries.filter((entry) => /\.rd$/iu.test(entry.key)).sort((a, b) => a.key.localeCompare(b.key, 'ja'));
+  const candidates = rdEntries.length
+    ? rdEntries
+    : entries.filter((entry) => /\.(?:reportdown|md)$/iu.test(entry.key)).sort((a, b) => a.key.localeCompare(b.key, 'ja'));
+
+  if (candidates.length === 1) {
+    await openSelectedRdEntry(candidates[0]);
+    return;
+  }
+
+  refresh(false, true);
+  if (!candidates.length) {
+    byId('save-status').textContent = 'フォルダー内の画像を読み込みました（.rd ファイルはありません）';
+    return;
+  }
+
+  rdPickerList.replaceChildren();
+  for (const entry of candidates) {
+    const button = document.createElement('button');
+    button.textContent = entry.key;
+    button.addEventListener('click', async () => {
+      rdPickerDialog.close();
+      try {
+        await openSelectedRdEntry(entry);
+      } catch {
+        byId('save-status').textContent = 'UTF-8 の原稿ファイルを開けませんでした';
+      }
+    });
+    rdPickerList.append(button);
+  }
+  rdPickerDialog.showModal();
+}
+
 byId('new-file').onclick = () => replaceDocument('# タイトル\n\n', '新規レポート.rd');
 byId('load-example').onclick = () => replaceDocument(example, '実験レポート.rd');
 byId('open-file').onclick = async () => {
   if (fileBusy) return;
-  if (!pickerAvailable('showOpenFilePicker')) return byId('document-input').click();
+  if (!pickerAvailable('showDirectoryPicker')) return byId('folder-input').click();
   fileBusy = true;
   try {
-    const [handle] = await window.showOpenFilePicker({ types: reportFileTypes });
-    const { source, name, binding } = await readLocalFile(handle);
-    replaceDocument(source, name, null, binding);
-    byId('save-status').textContent = 'ローカルファイルを開きました';
+    let dirHandle;
+    try {
+      dirHandle = await window.showDirectoryPicker({ mode: 'readwrite' });
+    } catch (error) {
+      if (error.name === 'SecurityError' || error.name === 'AbortError') throw error;
+      dirHandle = await window.showDirectoryPicker();
+    }
+    const entries = await collectDirectoryEntries(dirHandle);
+    await openFolderEntries(entries);
   } catch (error) {
-    if (error.name === 'SecurityError') byId('document-input').click();
-    else if (error.name !== 'AbortError') byId('save-status').textContent = 'UTF-8 の原稿ファイルを開けませんでした';
+    if (error.name === 'SecurityError') byId('folder-input').click();
+    else if (error.name !== 'AbortError') byId('save-status').textContent = 'フォルダーを開けませんでした';
   } finally {
     fileBusy = false;
   }
@@ -681,10 +777,18 @@ byId('document-input').onchange = async (event) => {
   catch { byId('save-status').textContent = '原稿を開けませんでした'; }
   event.target.value = '';
 };
-byId('asset-folder').onclick = () => byId('folder-input').click();
-byId('folder-input').onchange = (event) => {
-  if (event.target.files.length) loadAssets(event.target.files, true);
+byId('folder-input').onchange = async (event) => {
+  const files = [...event.target.files];
   event.target.value = '';
+  if (!files.length) return;
+  const entries = files
+    .map((file) => ({ key: file.webkitRelativePath.split('/').slice(1).join('/'), file, handle: null }))
+    .filter((entry) => entry.key && !entry.key.split('/').some((part) => part === '.git' || part === 'node_modules'));
+  try {
+    await openFolderEntries(entries);
+  } catch {
+    byId('save-status').textContent = 'フォルダーを開けませんでした';
+  }
 };
 byId('image-input').onchange = (event) => {
   const [file] = event.target.files;

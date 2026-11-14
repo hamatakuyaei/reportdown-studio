@@ -74,7 +74,7 @@
   :root, body { background: #fff; }
   #app, .workspace, .workspace .preview-panel, #preview, #preview .rd-layout { display: block; height: auto; min-height: 0; width: auto; margin: 0; padding: 0; overflow: visible; background: transparent; }
   #preview:focus-visible { outline: none; }
-  .app-header, .sidebar, .resizer, .source-panel, .panel-heading, .statusbar, .mobile-modes, .staging, .rd-page-number, #github-dialog, #image-lightbox, .context-menu { display: none !important; }
+  .app-header, .sidebar, .resizer, .source-panel, .panel-heading, .statusbar, .mobile-modes, .staging, .rd-page-number, #github-dialog, #image-lightbox, #rd-picker-dialog, .context-menu { display: none !important; }
   #preview .rd-sheet { width: auto; min-height: 0; margin: 0; padding: 0; box-shadow: none; }
   .rd-sheet + .rd-sheet { break-before: page; }
   .rd-content { height: auto; }
