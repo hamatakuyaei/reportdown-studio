@@ -5,7 +5,7 @@ import { markdown } from '@codemirror/lang-markdown';
 import 'katex/dist/katex.min.css';
 import './studio.css';
 import './paper.css';
-import { parseReport, renderReport } from './reportdown.js';
+import { parseReport, renderMathPreview, renderReport } from './reportdown.js';
 import { bindNumbers, completeRelative, insertReference, renameReferences } from './references.js';
 import { layOutReport } from './layout.js';
 import { example } from './example.js';
@@ -24,6 +24,7 @@ const icons = {
   code: '<path d="m9 6-6 6 6 6m6-12 6 6-6 6"/>',
   eye: '<path d="M2 12s4-6 10-6 10 6 10 6-4 6-10 6S2 12 2 12z"/><circle cx="12" cy="12" r="2.5"/>',
   figure: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="m3 16 5-5 4 4 3-3 6 6"/><circle cx="16" cy="9" r="1"/>',
+  equation: '<path d="M18 5H7l6 7-6 7h11"/>',
   table: '<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 10v10m6-10v10"/>',
   link: '<path d="M10 13a4 4 0 0 0 6 0l3-3a4 4 0 0 0-6-6l-2 2m3 5a4 4 0 0 0-6 0l-3 3a4 4 0 0 0 6 6l2-2"/>',
   git: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="7" r="2"/><path d="M6 7v10m12-8c0 6-12 1-12 8"/>',
@@ -46,8 +47,16 @@ document.querySelector('#app').innerHTML = `
   </header>
   <main class="workspace" data-mode="split">
     <aside class="sidebar" aria-label="文書ナビゲーション">
-      <div class="side-label">${icon('outline')} アウトライン</div>
-      <nav id="outline" aria-label="見出し一覧"></nav>
+      <div class="side-tabs" role="tablist" aria-label="サイドバー切替">
+        <button class="side-tab" role="tab" id="tab-outline" data-tab="outline" aria-selected="true" aria-controls="outline">${icon('outline')}<span>アウトライン</span></button>
+        <button class="side-tab" role="tab" id="tab-figures" data-tab="figures" aria-selected="false" aria-controls="figures-list">${icon('figure')}<span>図</span></button>
+        <button class="side-tab" role="tab" id="tab-equations" data-tab="equations" aria-selected="false" aria-controls="equations-list">${icon('equation')}<span>数式</span></button>
+      </div>
+      <div class="side-panels">
+        <nav id="outline" class="side-panel" role="tabpanel" aria-labelledby="tab-outline" aria-label="見出し一覧"></nav>
+        <div id="figures-list" class="side-panel" role="tabpanel" aria-labelledby="tab-figures" hidden></div>
+        <div id="equations-list" class="side-panel" role="tabpanel" aria-labelledby="tab-equations" hidden></div>
+      </div>
       <div class="side-bottom">
         <div class="side-label">素材</div>
         <button id="asset-folder" class="quiet">${icon('folder')} 素材フォルダー</button>
@@ -55,6 +64,7 @@ document.querySelector('#app').innerHTML = `
         <button id="load-example" class="quiet">${icon('logo')} サンプルを開く</button>
       </div>
     </aside>
+    <div class="resizer" data-resize="sidebar" role="separator" aria-orientation="vertical" aria-label="サイドバーの幅を変更"></div>
     <section class="source-panel panel" aria-label="原稿エディタ">
       <div class="panel-heading"><div class="panel-title">${icon('code')}<span>原稿</span></div><span id="filename" class="file-label"></span></div>
       <div class="editor-toolbar" aria-label="構文を挿入">
@@ -69,6 +79,7 @@ document.querySelector('#app').innerHTML = `
       </div>
       <div id="editor"></div>
     </section>
+    <div class="resizer" data-resize="preview" role="separator" aria-orientation="vertical" aria-label="エディタとプレビューの幅を変更"></div>
     <section class="preview-panel panel" aria-label="組版プレビュー">
       <div class="panel-heading"><div class="panel-title">${icon('eye')}<span>組版プレビュー</span></div><div class="page-meta"><span class="paper-size">A4</span><span id="page-count"></span></div></div>
       <div id="preview" tabindex="0" aria-label="A4 プレビュー"></div>
@@ -92,6 +103,12 @@ document.querySelector('#app').innerHTML = `
     <div class="github-actions"><button id="github-open" class="quiet">GitHub から開く</button><button id="github-save" class="primary">GitHub に保存</button></div>
     <p id="github-status" role="status" aria-live="polite"></p><a id="github-commit" hidden target="_blank" rel="noopener noreferrer">GitHub でコミットを見る</a>
   </dialog>
+  <dialog id="image-lightbox" aria-labelledby="lightbox-title">
+    <div class="lightbox-header"><span id="lightbox-title" class="lightbox-title"></span><button id="lightbox-close" class="quiet">閉じる</button></div>
+    <div class="lightbox-body"><img id="lightbox-img" alt=""></div>
+    <p id="lightbox-caption" class="lightbox-caption"></p>
+  </dialog>
+  <div id="asset-context-menu" class="context-menu" hidden><button id="asset-insert-new">図を新規挿入</button></div>
   <input type="file" id="document-input" accept=".rd,.md,.reportdown,.txt,text/plain" hidden>
   <input type="file" id="folder-input" webkitdirectory multiple hidden>
   <input type="file" id="image-input" accept="image/*" hidden>
@@ -103,6 +120,7 @@ const staging = byId('staging');
 const workspace = document.querySelector('.workspace');
 const storageKey = 'reportdown.studio.draft.v1';
 const assets = new Map();
+const collapsedFolders = new Set();
 let fileName = '実験レポート.rd';
 let initial = example;
 let githubBinding = null;
@@ -165,6 +183,30 @@ const editorExtensions = [
     blur: () => { if (!view.composing) queueRefresh(true); },
     compositionstart: () => { clearTimeout(timer); },
     compositionend: () => { queueRefresh(); },
+    dragover: (event) => {
+      if (event.dataTransfer?.types.includes('application/x-reportdown-asset')) {
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'copy';
+      }
+    },
+    drop: (event) => {
+      const key = event.dataTransfer?.getData('application/x-reportdown-asset');
+      if (!key) return;
+      event.preventDefault();
+      event.stopPropagation();
+      const pos = view.posAtCoords({ x: event.clientX, y: event.clientY }) ?? view.state.selection.main.head;
+      const doc = parseReport(view.state.doc.toString());
+      const existing = findFigureForAsset(doc, key);
+      if (existing) {
+        const edit = insertReference(doc, existing, pos, pos);
+        if (edit) {
+          view.dispatch(edit);
+          view.focus();
+          return;
+        }
+      }
+      insertBlock(figureMarkdownForAsset(key), { from: pos, to: pos });
+    },
   }),
   EditorView.updateListener.of((update) => {
     if (update.selectionSet || update.docChanged) {
@@ -237,11 +279,26 @@ function syncModel(force = false) {
   return previous !== model;
 }
 
-function resolveImage(path) {
-  if (/^(?:https?:|data:|blob:)/i.test(path)) return path;
+function normalizeAssetPath(path) {
   let normalized = path.replaceAll('\\', '/').replace(/^(?:\.\/)+/, '');
   try { normalized = decodeURIComponent(normalized); } catch { /* A literal percent is a valid filename. */ }
-  return assets.get(normalized) ?? path;
+  return normalized;
+}
+
+function resolveImage(path) {
+  if (/^(?:https?:|data:|blob:)/i.test(path)) return path;
+  return assets.get(normalizeAssetPath(path)) ?? path;
+}
+
+function findFigureForAsset(doc, key) {
+  return doc.targets.find((target) => target.kind === 'fig' && target.images?.some((image) => normalizeAssetPath(image.path) === key)) ?? null;
+}
+
+function figureMarkdownForAsset(key) {
+  const file = key.split('/').at(-1) || key;
+  const alt = file.replace(/\.[^.]+$/, '').replace(/[\\\[\]]/g, '\\$&');
+  const path = key.split('/').map((segment) => encodeURIComponent(segment)).join('/');
+  return `![${alt}](${path})`;
 }
 
 function showOutline(doc) {
@@ -269,6 +326,144 @@ function showOutline(doc) {
     label.textContent = '# で見出しを追加';
     label.className = 'muted outline-empty';
     outline.append(label);
+  }
+}
+
+function showFigures(doc) {
+  const container = byId('figures-list');
+  container.replaceChildren();
+  if (!assets.size) {
+    const empty = document.createElement('p');
+    empty.textContent = '「素材フォルダー」またはツールバーの画像ボタンから図を読み込めます。';
+    empty.className = 'muted outline-empty';
+    container.append(empty);
+    return;
+  }
+
+  const root = { folders: new Map(), files: [] };
+  for (const [key, url] of assets) {
+    const parts = key.split('/');
+    let node = root;
+    for (let i = 0; i < parts.length - 1; i++) {
+      const folderName = parts[i];
+      if (!node.folders.has(folderName)) {
+        node.folders.set(folderName, { name: folderName, path: parts.slice(0, i + 1).join('/'), folders: new Map(), files: [] });
+      }
+      node = node.folders.get(folderName);
+    }
+    node.files.push({ key, url, name: parts.at(-1) });
+  }
+
+  function renderNode(node, parent, depth) {
+    const folders = [...node.folders.values()].sort((a, b) => a.name.localeCompare(b.name, 'ja'));
+    for (const folder of folders) {
+      const collapsed = collapsedFolders.has(folder.path);
+      const toggle = document.createElement('button');
+      toggle.className = 'asset-folder-toggle';
+      toggle.style.setProperty('--depth', depth);
+      toggle.setAttribute('aria-expanded', String(!collapsed));
+      const chevron = document.createElement('span');
+      chevron.className = 'asset-chevron';
+      chevron.textContent = collapsed ? '▸' : '▾';
+      const label = document.createElement('span');
+      label.textContent = folder.name;
+      toggle.innerHTML = '';
+      toggle.append(chevron);
+      toggle.insertAdjacentHTML('beforeend', icon('folder'));
+      toggle.append(label);
+      const children = document.createElement('div');
+      children.hidden = collapsed;
+      toggle.addEventListener('click', () => {
+        if (collapsedFolders.has(folder.path)) collapsedFolders.delete(folder.path);
+        else collapsedFolders.add(folder.path);
+        const isCollapsed = collapsedFolders.has(folder.path);
+        children.hidden = isCollapsed;
+        chevron.textContent = isCollapsed ? '▸' : '▾';
+        toggle.setAttribute('aria-expanded', String(!isCollapsed));
+      });
+      parent.append(toggle, children);
+      renderNode(folder, children, depth + 1);
+    }
+
+    const files = [...node.files].sort((a, b) => a.name.localeCompare(b.name, 'ja'));
+    for (const file of files) {
+      const figure = findFigureForAsset(doc, file.key);
+      const captionText = figure ? [figure.label, figure.caption].filter(Boolean).join(' ') : '';
+      const button = document.createElement('button');
+      button.className = 'asset-item';
+      button.style.setProperty('--depth', depth);
+      button.draggable = true;
+      button.title = captionText ? `${file.key}\n${captionText}` : file.key;
+
+      const thumb = document.createElement('img');
+      thumb.className = 'asset-thumb';
+      thumb.src = file.url;
+      thumb.alt = file.name;
+
+      const meta = document.createElement('div');
+      meta.className = 'asset-meta';
+      const nameEl = document.createElement('div');
+      nameEl.className = 'asset-name';
+      nameEl.textContent = file.name;
+      meta.append(nameEl);
+      if (captionText) {
+        const capEl = document.createElement('div');
+        capEl.className = 'asset-caption';
+        capEl.textContent = captionText;
+        meta.append(capEl);
+      }
+      button.append(thumb, meta);
+
+      button.addEventListener('dragstart', (event) => {
+        event.dataTransfer.setData('application/x-reportdown-asset', file.key);
+        event.dataTransfer.setData('text/plain', file.key);
+        event.dataTransfer.effectAllowed = 'copy';
+      });
+      button.addEventListener('click', () => {
+        openLightbox(file.url, file.key, captionText);
+      });
+      button.addEventListener('contextmenu', (event) => {
+        event.preventDefault();
+        openAssetContextMenu(event.clientX, event.clientY, file.key);
+      });
+      parent.append(button);
+    }
+  }
+
+  renderNode(root, container, 0);
+}
+
+function showEquations(doc) {
+  const container = byId('equations-list');
+  container.replaceChildren();
+  const equations = doc.targets.filter((target) => target.kind === 'eq');
+  if (!equations.length) {
+    const empty = document.createElement('p');
+    empty.textContent = '数式がありません。本文中に数式（例: E = mc^2）を追加してください。';
+    empty.className = 'muted outline-empty';
+    container.append(empty);
+    return;
+  }
+  for (const eq of equations) {
+    const button = document.createElement('button');
+    button.className = 'equation-item';
+    button.title = 'クリックしてカーソル位置に数式の参照を挿入';
+    const label = document.createElement('div');
+    label.className = 'equation-label';
+    label.textContent = eq.id && !eq.id.startsWith('rd-') ? `${eq.label} (${eq.id})` : eq.label;
+    const mathPreview = document.createElement('div');
+    mathPreview.className = 'equation-preview';
+    mathPreview.innerHTML = renderMathPreview(eq.content, eq.bare);
+    button.append(label, mathPreview);
+    button.addEventListener('click', () => {
+      const latestDoc = parseReport(view.state.doc.toString());
+      const latestTarget = latestDoc.targets.find((target) => target.kind === 'eq' && target.line === eq.line && target.content === eq.content) ?? eq;
+      const { from, to } = view.state.selection.main;
+      const edit = insertReference(latestDoc, latestTarget, from, to);
+      if (edit) view.dispatch(edit);
+      view.focus();
+    });
+    container.append(button);
   }
 }
 
@@ -305,6 +500,8 @@ function refresh(force = false, layoutChanged = false) {
   const revision = ++generation;
   const doc = model;
   showOutline(doc);
+  showFigures(doc);
+  showEquations(doc);
   const html = renderReport(doc, { resolveImage, sourceLines: true });
   activeLayout = layOutReport(html, staging, preview, () => revision === generation).then((result) => {
     if (!result || revision !== generation) return;
@@ -420,8 +617,8 @@ async function printReport() {
   }
 }
 
-function insertBlock(block) {
-  const { from, to } = view.state.selection.main;
+function insertBlock(block, range = view.state.selection.main) {
+  const { from, to = from } = range;
   const doc = view.state.doc;
   const before = doc.sliceString(0, from);
   const after = doc.sliceString(to);
@@ -610,13 +807,97 @@ referenceButton.onclick = () => {
   referenceButton.setAttribute('aria-expanded', 'true');
   referenceMenu.querySelector('button')?.focus();
 };
+const lightbox = byId('image-lightbox');
+function openLightbox(url, title, caption) {
+  byId('lightbox-img').src = url;
+  byId('lightbox-img').alt = title;
+  byId('lightbox-title').textContent = title;
+  byId('lightbox-caption').textContent = caption;
+  byId('lightbox-caption').hidden = !caption;
+  lightbox.showModal();
+}
+byId('lightbox-close').onclick = () => lightbox.close();
+lightbox.addEventListener('click', (event) => {
+  if (event.target === lightbox) lightbox.close();
+});
+
+const assetContextMenu = byId('asset-context-menu');
+let contextAssetKey = null;
+function openAssetContextMenu(x, y, key) {
+  contextAssetKey = key;
+  assetContextMenu.hidden = false;
+  const maxX = window.innerWidth - assetContextMenu.offsetWidth - 8;
+  const maxY = window.innerHeight - assetContextMenu.offsetHeight - 8;
+  assetContextMenu.style.left = `${Math.max(8, Math.min(x, maxX))}px`;
+  assetContextMenu.style.top = `${Math.max(8, Math.min(y, maxY))}px`;
+}
+function closeAssetContextMenu() {
+  assetContextMenu.hidden = true;
+  contextAssetKey = null;
+}
+byId('asset-insert-new').onclick = () => {
+  const key = contextAssetKey;
+  closeAssetContextMenu();
+  if (key) insertBlock(figureMarkdownForAsset(key));
+};
+
+document.querySelector('.side-tabs').addEventListener('click', (event) => {
+  const tab = event.target.closest('[data-tab]');
+  if (!tab) return;
+  for (const button of event.currentTarget.children) {
+    const active = button === tab;
+    button.setAttribute('aria-selected', String(active));
+    byId(button.getAttribute('aria-controls')).hidden = !active;
+  }
+});
+
+for (const resizer of document.querySelectorAll('.resizer')) {
+  resizer.addEventListener('pointerdown', (event) => {
+    event.preventDefault();
+    const kind = resizer.dataset.resize;
+    resizer.setPointerCapture(event.pointerId);
+    resizer.classList.add('active');
+    document.body.classList.add('resizing');
+    const onMove = (moveEvent) => {
+      const rect = workspace.getBoundingClientRect();
+      if (kind === 'sidebar') {
+        const width = Math.max(150, Math.min(480, moveEvent.clientX - rect.left, rect.width - 490));
+        workspace.style.setProperty('--sidebar-width', `${Math.round(width)}px`);
+      } else {
+        const sidebarEl = document.querySelector('.sidebar');
+        const sidebarWidth = getComputedStyle(sidebarEl).display === 'none' ? 0 : sidebarEl.getBoundingClientRect().width + 5;
+        const available = rect.width - sidebarWidth - 5;
+        if (available < 480) return;
+        const editorWidth = Math.max(240, Math.min(available - 240, moveEvent.clientX - rect.left - sidebarWidth));
+        const previewWidth = available - editorWidth;
+        workspace.style.setProperty('--editor-ratio', `${editorWidth}fr`);
+        workspace.style.setProperty('--preview-ratio', `${previewWidth}fr`);
+      }
+    };
+    const onUp = () => {
+      resizer.classList.remove('active');
+      document.body.classList.remove('resizing');
+      resizer.removeEventListener('pointermove', onMove);
+      resizer.removeEventListener('pointerup', onUp);
+      resizer.removeEventListener('pointercancel', onUp);
+    };
+    resizer.addEventListener('pointermove', onMove);
+    resizer.addEventListener('pointerup', onUp);
+    resizer.addEventListener('pointercancel', onUp);
+  });
+}
+
 document.addEventListener('pointerdown', (event) => {
   if (!referenceMenu.contains(event.target) && !referenceButton.contains(event.target)) closeReferenceMenu();
+  if (!assetContextMenu.contains(event.target)) closeAssetContextMenu();
 });
 document.addEventListener('keydown', (event) => {
-  if (event.key === 'Escape' && !referenceMenu.hidden) {
-    closeReferenceMenu();
-    referenceButton.focus();
+  if (event.key === 'Escape') {
+    if (!referenceMenu.hidden) {
+      closeReferenceMenu();
+      referenceButton.focus();
+    }
+    if (!assetContextMenu.hidden) closeAssetContextMenu();
   }
   if (event.defaultPrevented || (!event.ctrlKey && !event.metaKey)) return;
   if (event.key.toLowerCase() === 'p') {

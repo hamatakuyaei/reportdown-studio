@@ -255,6 +255,10 @@ function math(source, displayMode, bare = false) {
   });
 }
 
+export function renderMathPreview(source, bare = false) {
+  return math(source, true, bare);
+}
+
 function safeImage(path, env) {
   const source = env.resolveImage?.(path) ?? path;
   return md.validateLink(source) || /^data:image\/(?:avif|webp|bmp|x-icon|svg\+xml);base64,/i.test(source) ? source : '';
