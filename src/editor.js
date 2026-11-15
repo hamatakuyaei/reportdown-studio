@@ -2069,3 +2069,9 @@ new ResizeObserver(([entry]) => {
 saveDraft();
 showCaret(view.state);
 refresh(false, true);
+
+if ('serviceWorker' in navigator && import.meta.env.PROD) {
+  window.addEventListener('load', () => {
+    navigator.serviceWorker.register('/sw.js').catch(() => {});
+  });
+}
