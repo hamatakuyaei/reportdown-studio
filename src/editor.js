@@ -12,7 +12,7 @@ import { example } from './example.js';
 import { connectGitHub } from './github.js';
 import { readLocalFile, reportFileTypes, writeLocalFile } from './local-file.js';
 import { connectScroll } from './scroll-sync.js';
-import logoUrl from '../assets/Logo/Logo.svg';
+import logoUrl from '../assets/Logo/Studio.svg';
 
 const icons = {
   logo: '<path d="M6 3h8l4 4v14H6z"/><path d="M14 3v5h4M9 12h6m-6 4h6"/>',
