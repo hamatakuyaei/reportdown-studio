@@ -30,6 +30,9 @@ const icons = {
   git: '<circle cx="6" cy="5" r="2"/><circle cx="6" cy="19" r="2"/><circle cx="18" cy="7" r="2"/><path d="M6 7v10m12-8c0 6-12 1-12 8"/>',
   check: '<path d="m5 12 4 4 10-10"/>',
   alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7v6m0 3h.01"/>',
+  alignLeft: '<path d="M4 6h16M4 12h10M4 18h14"/>',
+  alignCenter: '<path d="M4 6h16M7 12h10M5 18h14"/>',
+  alignRight: '<path d="M4 6h16M10 12h10M6 18h14"/>',
 };
 const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
 
@@ -86,24 +89,39 @@ document.querySelector('#app').innerHTML = `
         <div id="editor"></div>
       </div>
       <div id="table-view" class="editor-view" role="tabpanel" aria-labelledby="etab-table" hidden>
-        <div class="table-toolbar">
-          <select id="table-selector" aria-label="編集する表を選択"></select>
-          <button id="table-new" class="quiet" title="新しい表を挿入">+ 新規表</button>
-          <button id="table-add-row" class="quiet" title="行を追加">+ 行</button>
-          <button id="table-del-row" class="quiet" title="選択行を削除">- 行</button>
-          <button id="table-add-col" class="quiet" title="列を追加">+ 列</button>
-          <button id="table-del-col" class="quiet" title="選択列を削除">- 列</button>
-          <button id="table-merge" class="quiet" title="選択範囲のセルを結合">結合</button>
-          <button id="table-unmerge" class="quiet" title="選択セルの結合を解除">結合解除</button>
+        <div class="table-header-bar">
+          <div class="table-header-left">
+            <select id="table-selector" aria-label="編集する表を選択"></select>
+            <button id="table-new" class="quiet" title="新しい表を挿入">+ 新規表</button>
+          </div>
           <button id="table-jump" class="quiet" title="原稿の該当行へ移動">原稿へ移動</button>
         </div>
         <div class="table-meta-bar">
-          <label>表題<input id="table-caption-input" type="text" placeholder="例: 測定結果" spellcheck="false"></label>
+          <span id="table-selection-badge" class="sheet-badge" title="選択中のセル範囲">A1</span>
+          <label class="table-meta-caption">表題<input id="table-caption-input" type="text" placeholder="例: 測定結果" spellcheck="false"></label>
           <label>形式<select id="table-format-select"><option value="pipe">パイプ表</option><option value="csv">CSV</option><option value="tsv">TSV</option></select></label>
-          <label>列の配置<select id="table-align-select"><option value="">標準</option><option value="left">左揃え</option><option value="center">中央</option><option value="right">右揃え</option></select></label>
+        </div>
+        <div class="table-toolbar">
+          <div class="tool-group" role="group" aria-label="行の操作">
+            <button id="table-add-row" class="quiet" title="行を追加">+ 行</button>
+            <button id="table-del-row" class="quiet" title="選択行を削除">- 行</button>
+          </div>
+          <div class="tool-group" role="group" aria-label="列の操作">
+            <button id="table-add-col" class="quiet" title="列を追加">+ 列</button>
+            <button id="table-del-col" class="quiet" title="選択列を削除">- 列</button>
+          </div>
+          <div class="tool-group" role="group" aria-label="セル結合">
+            <button id="table-merge" class="quiet" title="選択範囲のセルを結合">結合</button>
+            <button id="table-unmerge" class="quiet" title="選択セルの結合を解除">結合解除</button>
+          </div>
+          <div id="table-align-group" class="tool-group" role="group" aria-label="列の配置">
+            <button class="quiet" data-align="left" aria-pressed="false" title="左揃え">${icon('alignLeft')}</button>
+            <button class="quiet" data-align="center" aria-pressed="false" title="中央揃え">${icon('alignCenter')}</button>
+            <button class="quiet" data-align="right" aria-pressed="false" title="右揃え">${icon('alignRight')}</button>
+          </div>
         </div>
         <div id="table-sheet-wrap" class="sheet-wrap"></div>
-        <div class="sheet-hint">Enter / Tab / 矢印キーで移動（右下セルで Tab で行追加）· ドラッグ / Shift+クリックで範囲選択して結合 · TSV 貼り付け対応</div>
+        <div class="sheet-hint">Enter / Tab / 矢印キーで移動（右下セルで Tab で行追加）· 行/列見出しやドラッグで選択して結合 · TSV 貼り付け対応</div>
       </div>
     </section>
     <div class="resizer" data-resize="preview" role="separator" aria-orientation="vertical" aria-label="エディタとプレビューの幅を変更"></div>
@@ -1172,8 +1190,17 @@ function focusSheetCell(row, col) {
   if (input) input.focus();
 }
 
+function updateAlignButtons(format, alignmentValue) {
+  const isPipe = format === 'pipe';
+  for (const button of byId('table-align-group').querySelectorAll('[data-align]')) {
+    button.disabled = !isPipe;
+    button.setAttribute('aria-pressed', String(isPipe && button.dataset.align === (alignmentValue || '')));
+  }
+}
+
 function updateSelectionHighlight() {
   const wrap = byId('table-sheet-wrap');
+  const badge = byId('table-selection-badge');
   const tables = getTableTokens();
   const token = tables[selectedTableIndex];
   for (const el of wrap.querySelectorAll('.is-active, .is-selected')) {
@@ -1182,11 +1209,17 @@ function updateSelectionHighlight() {
   wrap.querySelector(`.sheet-col-head[data-col="${activeCol}"]`)?.classList.add('is-active');
   wrap.querySelector(`.sheet-row-head[data-row="${activeRow}"]`)?.classList.add('is-active');
   wrap.querySelector(`td[data-row="${activeRow}"][data-col="${activeCol}"]`)?.classList.add('is-active');
-  if (!token) return;
+  if (!token) {
+    badge.textContent = '-';
+    return;
+  }
 
   const data = cloneTableData(token);
   const bounds = getSelectionBounds(data.grid);
   const isRange = bounds.maxR > bounds.minR || bounds.maxC > bounds.minC;
+  badge.textContent = isRange
+    ? `${colLabel(bounds.minC)}${bounds.minR + 1}:${colLabel(bounds.maxC)}${bounds.maxR + 1}`
+    : `${colLabel(activeCol)}${activeRow + 1}`;
   if (isRange) {
     for (const td of wrap.querySelectorAll('td[data-row][data-col]')) {
       const r = Number(td.dataset.row);
@@ -1198,7 +1231,7 @@ function updateSelectionHighlight() {
   }
   byId('table-merge').disabled = !canMergeBounds(data.grid, bounds);
   byId('table-unmerge').disabled = !hasMergedInBounds(data.grid, bounds);
-  byId('table-align-select').value = token.meta.alignment?.[activeCol] ?? '';
+  updateAlignButtons(data.format, data.alignment[activeCol]);
 }
 
 function renderTableEditor(doc = model) {
@@ -1207,7 +1240,6 @@ function renderTableEditor(doc = model) {
   const wrap = byId('table-sheet-wrap');
   const captionInput = byId('table-caption-input');
   const formatSelect = byId('table-format-select');
-  const alignSelect = byId('table-align-select');
   const hasTable = tables.length > 0;
 
   for (const id of ['table-add-row', 'table-del-row', 'table-add-col', 'table-del-col', 'table-merge', 'table-unmerge', 'table-jump']) {
@@ -1216,10 +1248,11 @@ function renderTableEditor(doc = model) {
   selector.disabled = !hasTable;
   captionInput.disabled = !hasTable;
   formatSelect.disabled = !hasTable;
-  alignSelect.disabled = !hasTable;
 
   if (!hasTable) {
     captionInput.value = '';
+    byId('table-selection-badge').textContent = '-';
+    updateAlignButtons('', '');
     wrap.replaceChildren();
     const empty = document.createElement('p');
     empty.className = 'sheet-empty';
@@ -1245,8 +1278,7 @@ function renderTableEditor(doc = model) {
 
   captionInput.value = data.caption;
   formatSelect.value = data.format;
-  alignSelect.disabled = data.format !== 'pipe';
-  alignSelect.value = data.alignment[activeCol] ?? '';
+  updateAlignButtons(data.format, data.alignment[activeCol]);
   const minRows = data.format === 'pipe' && !data.caption.trim() && !data.id ? 2 : 1;
   byId('table-del-row').disabled = rows <= minRows;
   byId('table-del-col').disabled = cols <= 1;
@@ -1258,12 +1290,38 @@ function renderTableEditor(doc = model) {
   const headRow = document.createElement('tr');
   const corner = document.createElement('th');
   corner.className = 'sheet-corner';
+  corner.title = '表全体を選択';
+  corner.addEventListener('click', () => {
+    activeRow = 0;
+    activeCol = 0;
+    selStartR = 0;
+    selStartC = 0;
+    selEndR = rows - 1;
+    selEndC = cols - 1;
+    updateSelectionHighlight();
+  });
   headRow.append(corner);
   for (let c = 0; c < cols; c++) {
     const th = document.createElement('th');
     th.className = 'sheet-col-head';
     th.dataset.col = String(c);
     th.textContent = colLabel(c);
+    th.title = `${colLabel(c)}列を選択`;
+    th.addEventListener('click', (event) => {
+      if (event.shiftKey) {
+        selStartR = 0;
+        selEndR = rows - 1;
+        selEndC = c;
+      } else {
+        activeRow = 0;
+        activeCol = c;
+        selStartR = 0;
+        selStartC = c;
+        selEndR = rows - 1;
+        selEndC = c;
+      }
+      updateSelectionHighlight();
+    });
     headRow.append(th);
   }
   thead.append(headRow);
@@ -1277,6 +1335,22 @@ function renderTableEditor(doc = model) {
     rowHead.className = 'sheet-row-head';
     rowHead.dataset.row = String(r);
     rowHead.textContent = String(r + 1);
+    rowHead.title = `${r + 1}行目を選択`;
+    rowHead.addEventListener('click', (event) => {
+      if (event.shiftKey) {
+        selStartC = 0;
+        selEndC = cols - 1;
+        selEndR = r;
+      } else {
+        activeRow = r;
+        activeCol = 0;
+        selStartR = r;
+        selStartC = 0;
+        selEndR = r;
+        selEndC = cols - 1;
+      }
+      updateSelectionHighlight();
+    });
     tr.append(rowHead);
 
     for (let c = 0; c < cols; c++) {
@@ -1720,11 +1794,14 @@ byId('table-format-select').addEventListener('change', (event) => {
   applyTableEdit(token, data, true);
 });
 
-byId('table-align-select').addEventListener('change', (event) => {
+byId('table-align-group').addEventListener('click', (event) => {
+  const button = event.target.closest('[data-align]');
+  if (!button || button.disabled) return;
   const token = getTableTokens()[selectedTableIndex];
   if (!token) return;
   const data = cloneTableData(token);
-  data.alignment[activeCol] = event.target.value || null;
+  const nextAlign = data.alignment[activeCol] === button.dataset.align ? null : button.dataset.align;
+  data.alignment[activeCol] = nextAlign;
   applyTableEdit(token, data, true);
   focusSheetCell(activeRow, activeCol);
 });
