@@ -180,9 +180,13 @@ const staging = byId('staging');
 const workspace = document.querySelector('.workspace');
 const storageKey = 'reportdown.studio.draft.v1';
 const assets = new Map();
+const assetSignatures = new Map();
 const collapsedFolders = new Set();
 let currentDir = '';
 let activeDirHandle = null;
+let folderObserver = null;
+let folderSyncTimer = null;
+let syncingFolder = false;
 let fileName = '';
 let initial = '';
 let githubBinding = null;
@@ -415,17 +419,21 @@ async function handlePastedImages(files) {
   for (const file of files) {
     const name = uniqueAssetName(file);
     const key = currentDir + name;
+    let savedSig = `${file.size}:${file.lastModified}`;
     if (targetDir) {
       try {
         const handle = await targetDir.getFileHandle(name, { create: true });
         const writable = await handle.createWritable();
         await writable.write(file);
         await writable.close();
+        const savedFile = await handle.getFile();
+        savedSig = `${savedFile.size}:${savedFile.lastModified}`;
         savedToFolder = true;
       } catch { /* Fall back to in-memory object URL if folder is read-only. */ }
     }
     if (assets.has(key)) URL.revokeObjectURL(assets.get(key));
     assets.set(key, URL.createObjectURL(file));
+    assetSignatures.set(key, savedSig);
     blocks.push(figureMarkdownForAsset(key));
   }
   byId('asset-status').textContent = `${assets.size} 件の画像を読み込み済み`;
@@ -435,6 +443,23 @@ async function handlePastedImages(files) {
     byId('save-status').textContent = `画像をフォルダーに保存して挿入しました（${files.length} 件）`;
   }
 }
+
+window.addEventListener('dragover', (event) => {
+  const types = event.dataTransfer?.types;
+  if (!types || !types.includes('Files') || types.includes('application/x-reportdown-asset')) return;
+  event.preventDefault();
+  event.dataTransfer.dropEffect = 'copy';
+}, true);
+
+window.addEventListener('drop', (event) => {
+  const types = event.dataTransfer?.types;
+  if (types?.includes('application/x-reportdown-asset')) return;
+  const files = [...(event.dataTransfer?.files ?? [])].filter((file) => isImageFile(file, file.name));
+  if (!files.length) return;
+  event.preventDefault();
+  event.stopPropagation();
+  void handlePastedImages(files);
+}, true);
 
 function showOutline(doc) {
   const outline = byId('outline');
@@ -828,19 +853,83 @@ async function openSelectedRdEntry(entry) {
   byId('save-status').textContent = 'フォルダーから原稿を開きました';
 }
 
+async function syncFolderImages() {
+  if (!activeDirHandle || syncingFolder) return;
+  syncingFolder = true;
+  try {
+    const entries = await collectDirectoryEntries(activeDirHandle);
+    const seen = new Set();
+    let changed = false;
+    for (const entry of entries) {
+      if (!isImageFile(null, entry.key)) continue;
+      seen.add(entry.key);
+      const file = await entry.handle.getFile();
+      const sig = `${file.size}:${file.lastModified}`;
+      if (assetSignatures.get(entry.key) !== sig) {
+        if (assets.has(entry.key)) URL.revokeObjectURL(assets.get(entry.key));
+        assets.set(entry.key, URL.createObjectURL(file));
+        assetSignatures.set(entry.key, sig);
+        changed = true;
+      }
+    }
+    for (const key of [...assets.keys()]) {
+      if (!seen.has(key)) {
+        URL.revokeObjectURL(assets.get(key));
+        assets.delete(key);
+        assetSignatures.delete(key);
+        changed = true;
+      }
+    }
+    if (changed) {
+      byId('asset-status').textContent = `${assets.size} 件の画像を読み込み済み`;
+      refresh(false, true);
+    }
+  } catch { /* Folder may have been moved or permission revoked. */ }
+  finally {
+    syncingFolder = false;
+  }
+}
+
+function startFolderWatch(dirHandle) {
+  if (folderObserver) {
+    try { folderObserver.disconnect(); } catch { /* Ignore observer cleanup errors. */ }
+    folderObserver = null;
+  }
+  clearInterval(folderSyncTimer);
+  folderSyncTimer = null;
+  if (!dirHandle) return;
+  if (typeof window.FileSystemObserver === 'function') {
+    try {
+      folderObserver = new window.FileSystemObserver(() => void syncFolderImages());
+      void folderObserver.observe(dirHandle, { recursive: true }).catch(() => {});
+    } catch { folderObserver = null; }
+  }
+  folderSyncTimer = setInterval(() => {
+    if (!document.hidden) void syncFolderImages();
+  }, 3000);
+}
+
+window.addEventListener('focus', () => void syncFolderImages());
+document.addEventListener('visibilitychange', () => {
+  if (!document.hidden) void syncFolderImages();
+});
+
 async function openFolderEntries(entries, dirHandle = null) {
   activeDirHandle = dirHandle;
   for (const url of assets.values()) URL.revokeObjectURL(url);
   assets.clear();
+  assetSignatures.clear();
   collapsedFolders.clear();
 
   for (const entry of entries) {
     const file = entry.file ?? (isImageFile(null, entry.key) ? await entry.handle.getFile() : null);
     if (file && isImageFile(file, entry.key)) {
       assets.set(entry.key, URL.createObjectURL(file));
+      assetSignatures.set(entry.key, `${file.size}:${file.lastModified}`);
     }
   }
   byId('asset-status').textContent = `${assets.size} 件の画像を読み込み済み`;
+  startFolderWatch(dirHandle);
 
   const rdEntries = entries.filter((entry) => /\.rd$/iu.test(entry.key)).sort((a, b) => a.key.localeCompare(b.key, 'ja'));
 
