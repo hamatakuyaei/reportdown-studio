@@ -93,6 +93,8 @@ document.querySelector('#app').innerHTML = `
           <button id="table-del-row" class="quiet" title="選択行を削除">- 行</button>
           <button id="table-add-col" class="quiet" title="列を追加">+ 列</button>
           <button id="table-del-col" class="quiet" title="選択列を削除">- 列</button>
+          <button id="table-merge" class="quiet" title="選択範囲のセルを結合">結合</button>
+          <button id="table-unmerge" class="quiet" title="選択セルの結合を解除">結合解除</button>
           <button id="table-jump" class="quiet" title="原稿の該当行へ移動">原稿へ移動</button>
         </div>
         <div class="table-meta-bar">
@@ -101,7 +103,7 @@ document.querySelector('#app').innerHTML = `
           <label>列の配置<select id="table-align-select"><option value="">標準</option><option value="left">左揃え</option><option value="center">中央</option><option value="right">右揃え</option></select></label>
         </div>
         <div id="table-sheet-wrap" class="sheet-wrap"></div>
-        <div class="sheet-hint">Enter / Tab / 矢印キーでセル移動 · Excel / TSV 貼り付け対応 · 編集内容は即座に原稿へ反映</div>
+        <div class="sheet-hint">Enter / Tab / 矢印キーで移動（右下セルで Tab で行追加）· ドラッグ / Shift+クリックで範囲選択して結合 · TSV 貼り付け対応</div>
       </div>
     </section>
     <div class="resizer" data-resize="preview" role="separator" aria-orientation="vertical" aria-label="エディタとプレビューの幅を変更"></div>
@@ -985,6 +987,11 @@ document.querySelector('.side-tabs').addEventListener('click', (event) => {
 let selectedTableIndex = 0;
 let activeRow = 0;
 let activeCol = 0;
+let selStartR = 0;
+let selStartC = 0;
+let selEndR = 0;
+let selEndC = 0;
+let isSelectingCells = false;
 let tableEditLock = false;
 
 function getTableTokens(doc = model) {
@@ -1011,40 +1018,79 @@ function escapeDelimitedCell(value, delimiter) {
   return needsQuote ? `"${text.replace(/"/g, '""')}"` : text;
 }
 
+function buildGridFromToken(token) {
+  const layoutRows = token.meta.rows || [];
+  const numRows = Math.max(1, layoutRows.length);
+  const numCols = Math.max(1, ...layoutRows.flatMap((row) => row.map((cell) => cell.column + cell.colspan)));
+  const grid = Array.from({ length: numRows }, (_, r) => (
+    Array.from({ length: numCols }, (_, c) => ({ anchor: true, r, c, text: '', rowspan: 1, colspan: 1 }))
+  ));
+  for (let r = 0; r < layoutRows.length; r++) {
+    for (const cell of layoutRows[r]) {
+      const c = cell.column;
+      const rowspan = Math.max(1, Math.min(cell.rowspan ?? 1, numRows - r));
+      const colspan = Math.max(1, Math.min(cell.colspan ?? 1, numCols - c));
+      grid[r][c] = { anchor: true, r, c, text: cell.text ?? '', rowspan, colspan };
+      for (let rr = r; rr < r + rowspan; rr++) {
+        for (let cc = c; cc < c + colspan; cc++) {
+          if (rr === r && cc === c) continue;
+          grid[rr][cc] = { anchor: false, anchorR: r, anchorC: c };
+        }
+      }
+    }
+  }
+  return grid;
+}
+
+function gridToRawRows(grid) {
+  return grid.map((row) => {
+    const cells = [];
+    for (let c = 0; c < row.length; c++) {
+      const cell = row[c];
+      if (!cell.anchor) continue;
+      const attrs = [];
+      if (cell.rowspan > 1) attrs.push(`r=${cell.rowspan}`);
+      if (cell.colspan > 1) attrs.push(`c=${cell.colspan}`);
+      const text = cell.text ?? '';
+      cells.push(attrs.length ? (text ? `${text} {${attrs.join(' ')}}` : `{${attrs.join(' ')}}`) : text);
+    }
+    return cells;
+  });
+}
+
 function cloneTableData(token) {
   const meta = token.meta;
-  const raw = meta.rawRows?.length ? meta.rawRows : [['', ''], ['', '']];
-  const cols = Math.max(1, ...raw.map((row) => row.length));
-  const rawRows = raw.map((row) => Array.from({ length: cols }, (_, c) => String(row[c] ?? '')));
+  const grid = buildGridFromToken(token);
+  const cols = grid[0].length;
   const alignment = Array.from({ length: cols }, (_, c) => meta.alignment?.[c] ?? null);
   return {
     format: meta.format || 'pipe',
     caption: meta.caption || '',
     id: meta.id && !meta.id.startsWith('rd-') ? meta.id : '',
     alignment,
-    rawRows,
+    grid,
   };
 }
 
-function serializeTable({ format, caption, id, alignment, rawRows }) {
-  const cols = Math.max(1, ...rawRows.map((row) => row.length));
-  const normalized = rawRows.map((row) => Array.from({ length: cols }, (_, c) => String(row[c] ?? '')));
+function serializeTable({ format, caption, id, alignment, grid }) {
+  const rawRows = gridToRawRows(grid);
+  const cols = grid[0].length;
   const captionPart = [caption.trim(), id ? `{tbl:${id}}` : ''].filter(Boolean).join(' ');
   if (format === 'csv' || format === 'tsv') {
     const delimiter = format === 'tsv' ? '\t' : ',';
     const header = `\`\`\`${format}${captionPart ? `: ${captionPart}` : ''}`;
-    const body = normalized.map((row) => row.map((cell) => escapeDelimitedCell(cell, delimiter)).join(delimiter)).join('\n');
+    const body = rawRows.map((row) => row.map((cell) => escapeDelimitedCell(cell, delimiter)).join(delimiter)).join('\n');
     return `${header}\n${body}\n\`\`\``;
   }
   const formatPipeRow = (cells) => (cells.length === 1 ? `| ${cells[0]} |` : cells.join(' | '));
-  const lines = [formatPipeRow(normalized[0].map(escapePipeCell))];
+  const lines = [formatPipeRow(rawRows[0].map(escapePipeCell))];
   if (alignment.some(Boolean)) {
     lines.push(formatPipeRow(Array.from({ length: cols }, (_, c) => (
       alignment[c] === 'left' ? ':---' : alignment[c] === 'center' ? ':---:' : alignment[c] === 'right' ? '---:' : '---'
     ))));
   }
-  for (let r = 1; r < normalized.length; r++) {
-    lines.push(formatPipeRow(normalized[r].map(escapePipeCell)));
+  for (let r = 1; r < rawRows.length; r++) {
+    lines.push(formatPipeRow(rawRows[r].map(escapePipeCell)));
   }
   if (captionPart) lines.push(`tbl: ${captionPart}`);
   return lines.join('\n');
@@ -1061,23 +1107,98 @@ function applyTableEdit(token, data, rebuildGrid = false) {
   tableEditLock = false;
 }
 
+function getCellAnchor(grid, r, c) {
+  const cell = grid[r]?.[c];
+  if (!cell) return { r: 0, c: 0 };
+  return cell.anchor ? { r, c } : { r: cell.anchorR, c: cell.anchorC };
+}
+
+function getSelectionBounds(grid) {
+  const rows = grid.length;
+  const cols = grid[0].length;
+  let minR = Math.max(0, Math.min(selStartR, selEndR, rows - 1));
+  let maxR = Math.min(rows - 1, Math.max(selStartR, selEndR));
+  let minC = Math.max(0, Math.min(selStartC, selEndC, cols - 1));
+  let maxC = Math.min(cols - 1, Math.max(selStartC, selEndC));
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (let r = minR; r <= maxR; r++) {
+      for (let c = minC; c <= maxC; c++) {
+        const anchor = getCellAnchor(grid, r, c);
+        const cell = grid[anchor.r][anchor.c];
+        const endR = anchor.r + cell.rowspan - 1;
+        const endC = anchor.c + cell.colspan - 1;
+        if (anchor.r < minR) { minR = anchor.r; changed = true; }
+        if (endR > maxR) { maxR = endR; changed = true; }
+        if (anchor.c < minC) { minC = anchor.c; changed = true; }
+        if (endC > maxC) { maxC = endC; changed = true; }
+      }
+    }
+  }
+  return { minR, maxR, minC, maxC };
+}
+
+function canMergeBounds(grid, bounds) {
+  const { minR, maxR, minC, maxC } = bounds;
+  if (minR === maxR && minC === maxC) return false;
+  const rows = grid.length;
+  const cols = grid[0].length;
+  // Ensure merging does not leave any row with 0 anchor cells.
+  if (minC === 0 && maxC === cols - 1 && maxR > minR) return false;
+  for (let r = minR + 1; r <= maxR; r++) {
+    let hasAnchorOutside = false;
+    for (let c = 0; c < cols; c++) {
+      if (c >= minC && c <= maxC) continue;
+      if (grid[r][c].anchor) { hasAnchorOutside = true; break; }
+    }
+    if (!hasAnchorOutside && r < rows) return false;
+  }
+  return true;
+}
+
+function hasMergedInBounds(grid, bounds) {
+  for (let r = bounds.minR; r <= bounds.maxR; r++) {
+    for (let c = bounds.minC; c <= bounds.maxC; c++) {
+      const cell = grid[r][c];
+      if (cell.anchor && (cell.rowspan > 1 || cell.colspan > 1)) return true;
+    }
+  }
+  return false;
+}
+
 function focusSheetCell(row, col) {
   const input = byId('table-sheet-wrap').querySelector(`.sheet-cell-input[data-row="${row}"][data-col="${col}"]`);
   if (input) input.focus();
 }
 
-function updateActiveCellHighlight() {
+function updateSelectionHighlight() {
   const wrap = byId('table-sheet-wrap');
-  for (const el of wrap.querySelectorAll('.is-active')) el.classList.remove('is-active');
+  const tables = getTableTokens();
+  const token = tables[selectedTableIndex];
+  for (const el of wrap.querySelectorAll('.is-active, .is-selected')) {
+    el.classList.remove('is-active', 'is-selected');
+  }
   wrap.querySelector(`.sheet-col-head[data-col="${activeCol}"]`)?.classList.add('is-active');
   wrap.querySelector(`.sheet-row-head[data-row="${activeRow}"]`)?.classList.add('is-active');
   wrap.querySelector(`td[data-row="${activeRow}"][data-col="${activeCol}"]`)?.classList.add('is-active');
-  const tables = getTableTokens();
-  const token = tables[selectedTableIndex];
-  if (token) {
-    const alignSelect = byId('table-align-select');
-    alignSelect.value = token.meta.alignment?.[activeCol] ?? '';
+  if (!token) return;
+
+  const data = cloneTableData(token);
+  const bounds = getSelectionBounds(data.grid);
+  const isRange = bounds.maxR > bounds.minR || bounds.maxC > bounds.minC;
+  if (isRange) {
+    for (const td of wrap.querySelectorAll('td[data-row][data-col]')) {
+      const r = Number(td.dataset.row);
+      const c = Number(td.dataset.col);
+      if (r >= bounds.minR && r <= bounds.maxR && c >= bounds.minC && c <= bounds.maxC) {
+        td.classList.add('is-selected');
+      }
+    }
   }
+  byId('table-merge').disabled = !canMergeBounds(data.grid, bounds);
+  byId('table-unmerge').disabled = !hasMergedInBounds(data.grid, bounds);
+  byId('table-align-select').value = token.meta.alignment?.[activeCol] ?? '';
 }
 
 function renderTableEditor(doc = model) {
@@ -1089,7 +1210,7 @@ function renderTableEditor(doc = model) {
   const alignSelect = byId('table-align-select');
   const hasTable = tables.length > 0;
 
-  for (const id of ['table-add-row', 'table-del-row', 'table-add-col', 'table-del-col', 'table-jump']) {
+  for (const id of ['table-add-row', 'table-del-row', 'table-add-col', 'table-del-col', 'table-merge', 'table-unmerge', 'table-jump']) {
     byId(id).disabled = !hasTable;
   }
   selector.disabled = !hasTable;
@@ -1111,10 +1232,16 @@ function renderTableEditor(doc = model) {
   selector.value = String(selectedTableIndex);
   const token = tables[selectedTableIndex];
   const data = cloneTableData(token);
-  const rows = data.rawRows.length;
-  const cols = data.rawRows[0].length;
-  activeRow = Math.max(0, Math.min(activeRow, rows - 1));
-  activeCol = Math.max(0, Math.min(activeCol, cols - 1));
+  const { grid } = data;
+  const rows = grid.length;
+  const cols = grid[0].length;
+  const clamped = getCellAnchor(grid, Math.max(0, Math.min(activeRow, rows - 1)), Math.max(0, Math.min(activeCol, cols - 1)));
+  activeRow = clamped.r;
+  activeCol = clamped.c;
+  selStartR = Math.max(0, Math.min(selStartR, rows - 1));
+  selStartC = Math.max(0, Math.min(selStartC, cols - 1));
+  selEndR = Math.max(0, Math.min(selEndR, rows - 1));
+  selEndC = Math.max(0, Math.min(selEndC, cols - 1));
 
   captionInput.value = data.caption;
   formatSelect.value = data.format;
@@ -1153,64 +1280,147 @@ function renderTableEditor(doc = model) {
     tr.append(rowHead);
 
     for (let c = 0; c < cols; c++) {
+      const cell = grid[r][c];
+      if (!cell.anchor) continue;
       const td = document.createElement('td');
       td.dataset.row = String(r);
       td.dataset.col = String(c);
+      if (cell.rowspan > 1) td.rowSpan = cell.rowspan;
+      if (cell.colspan > 1) td.colSpan = cell.colspan;
+
       const input = document.createElement('input');
       input.type = 'text';
       input.className = 'sheet-cell-input';
-      input.value = data.rawRows[r][c];
+      input.value = cell.text;
       input.dataset.row = String(r);
       input.dataset.col = String(c);
       input.setAttribute('aria-label', `${colLabel(c)}${r + 1}`);
       if (data.alignment[c]) input.style.textAlign = data.alignment[c];
 
-      input.addEventListener('focus', () => {
+      input.addEventListener('pointerdown', (event) => {
+        if (event.button !== 0) return;
+        if (event.shiftKey) {
+          event.preventDefault();
+          selEndR = r;
+          selEndC = c;
+          activeRow = r;
+          activeCol = c;
+          updateSelectionHighlight();
+          return;
+        }
+        isSelectingCells = true;
+        selStartR = r;
+        selStartC = c;
+        selEndR = r;
+        selEndC = c;
         activeRow = r;
         activeCol = c;
-        updateActiveCellHighlight();
+        updateSelectionHighlight();
+      });
+
+      input.addEventListener('pointerenter', () => {
+        if (!isSelectingCells) return;
+        if (selEndR !== r || selEndC !== c) {
+          tableEl.classList.add('is-selecting');
+          selEndR = r;
+          selEndC = c;
+          updateSelectionHighlight();
+        }
+      });
+
+      input.addEventListener('focus', () => {
+        if (!isSelectingCells) {
+          activeRow = r;
+          activeCol = c;
+          if (!(selStartR !== selEndR || selStartC !== selEndC)) {
+            selStartR = r;
+            selStartC = c;
+            selEndR = r;
+            selEndC = c;
+          }
+          updateSelectionHighlight();
+        }
       });
 
       input.addEventListener('input', () => {
         const latest = getTableTokens()[selectedTableIndex];
         if (!latest) return;
         const nextData = cloneTableData(latest);
-        nextData.rawRows[r][c] = input.value;
+        nextData.grid[r][c].text = input.value;
         applyTableEdit(latest, nextData, false);
       });
 
       input.addEventListener('keydown', (event) => {
         if (event.isComposing) return;
-        let nextR = r;
-        let nextC = c;
+        const latest = getTableTokens()[selectedTableIndex];
+        const curGrid = latest ? cloneTableData(latest).grid : grid;
+        const curRows = curGrid.length;
+        const curCols = curGrid[0].length;
+        const curCell = curGrid[r]?.[c] ?? cell;
+        let nextAnchor = null;
+
         if (event.key === 'Enter') {
           event.preventDefault();
-          nextR = event.shiftKey ? Math.max(0, r - 1) : Math.min(rows - 1, r + 1);
+          const targetR = event.shiftKey ? Math.max(0, r - 1) : Math.min(curRows - 1, r + curCell.rowspan);
+          nextAnchor = getCellAnchor(curGrid, targetR, c);
         } else if (event.key === 'Tab') {
           event.preventDefault();
           if (event.shiftKey) {
-            if (c > 0) nextC = c - 1;
-            else if (r > 0) { nextR = r - 1; nextC = cols - 1; }
+            for (let rr = r; rr >= 0; rr--) {
+              const startC = rr === r ? c - 1 : curCols - 1;
+              for (let cc = startC; cc >= 0; cc--) {
+                if (curGrid[rr][cc].anchor) { nextAnchor = { r: rr, c: cc }; break; }
+              }
+              if (nextAnchor) break;
+            }
           } else {
-            if (c + 1 < cols) nextC = c + 1;
-            else if (r + 1 < rows) { nextR = r + 1; nextC = 0; }
+            for (let rr = r; rr < curRows; rr++) {
+              const startC = rr === r ? c + curCell.colspan : 0;
+              for (let cc = startC; cc < curCols; cc++) {
+                if (curGrid[rr][cc].anchor) { nextAnchor = { r: rr, c: cc }; break; }
+              }
+              if (nextAnchor) break;
+            }
+            if (!nextAnchor && latest) {
+              const nextData = cloneTableData(latest);
+              const newRowIndex = nextData.grid.length;
+              nextData.grid.push(Array.from({ length: curCols }, (_, cc) => ({
+                anchor: true, r: newRowIndex, c: cc, text: '', rowspan: 1, colspan: 1,
+              })));
+              activeRow = newRowIndex;
+              activeCol = 0;
+              selStartR = activeRow;
+              selStartC = activeCol;
+              selEndR = activeRow;
+              selEndC = activeCol;
+              applyTableEdit(latest, nextData, true);
+              focusSheetCell(activeRow, activeCol);
+              return;
+            }
           }
         } else if (event.key === 'ArrowUp') {
           event.preventDefault();
-          nextR = Math.max(0, r - 1);
+          if (r > 0) nextAnchor = getCellAnchor(curGrid, r - 1, c);
         } else if (event.key === 'ArrowDown') {
           event.preventDefault();
-          nextR = Math.min(rows - 1, r + 1);
+          if (r + curCell.rowspan < curRows) nextAnchor = getCellAnchor(curGrid, r + curCell.rowspan, c);
         } else if (event.key === 'ArrowLeft' && input.selectionStart === 0 && input.selectionEnd === 0) {
           event.preventDefault();
-          nextC = Math.max(0, c - 1);
+          if (c > 0) nextAnchor = getCellAnchor(curGrid, r, c - 1);
         } else if (event.key === 'ArrowRight' && input.selectionStart === input.value.length && input.selectionEnd === input.value.length) {
           event.preventDefault();
-          nextC = Math.min(cols - 1, c + 1);
+          if (c + curCell.colspan < curCols) nextAnchor = getCellAnchor(curGrid, r, c + curCell.colspan);
         } else {
           return;
         }
-        if (nextR !== r || nextC !== c) focusSheetCell(nextR, nextC);
+
+        if (nextAnchor && (nextAnchor.r !== r || nextAnchor.c !== c)) {
+          selStartR = nextAnchor.r;
+          selStartC = nextAnchor.c;
+          selEndR = nextAnchor.r;
+          selEndC = nextAnchor.c;
+          focusSheetCell(nextAnchor.r, nextAnchor.c);
+        }
       });
 
       input.addEventListener('paste', (event) => {
@@ -1221,16 +1431,25 @@ function renderTableEditor(doc = model) {
         if (!latest) return;
         const nextData = cloneTableData(latest);
         const pastedRows = text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n').map((line) => line.split('\t'));
-        const neededRows = Math.max(nextData.rawRows.length, r + pastedRows.length);
-        const neededCols = Math.max(nextData.rawRows[0].length, c + Math.max(...pastedRows.map((p) => p.length)));
-        while (nextData.rawRows.length < neededRows) nextData.rawRows.push(Array(neededCols).fill(''));
-        for (const row of nextData.rawRows) {
-          while (row.length < neededCols) row.push('');
+        const neededRows = Math.max(nextData.grid.length, r + pastedRows.length);
+        const neededCols = Math.max(nextData.grid[0].length, c + Math.max(...pastedRows.map((p) => p.length)));
+        while (nextData.grid.length < neededRows) {
+          const nr = nextData.grid.length;
+          nextData.grid.push(Array.from({ length: neededCols }, (_, cc) => ({
+            anchor: true, r: nr, c: cc, text: '', rowspan: 1, colspan: 1,
+          })));
+        }
+        for (let rr = 0; rr < nextData.grid.length; rr++) {
+          while (nextData.grid[rr].length < neededCols) {
+            const cc = nextData.grid[rr].length;
+            nextData.grid[rr].push({ anchor: true, r: rr, c: cc, text: '', rowspan: 1, colspan: 1 });
+          }
         }
         while (nextData.alignment.length < neededCols) nextData.alignment.push(null);
         for (let pr = 0; pr < pastedRows.length; pr++) {
           for (let pc = 0; pc < pastedRows[pr].length; pc++) {
-            nextData.rawRows[r + pr][c + pc] = pastedRows[pr][pc];
+            const anchor = getCellAnchor(nextData.grid, r + pr, c + pc);
+            nextData.grid[anchor.r][anchor.c].text = pastedRows[pr][pc];
           }
         }
         applyTableEdit(latest, nextData, true);
@@ -1244,8 +1463,14 @@ function renderTableEditor(doc = model) {
   }
   tableEl.append(tbody);
   wrap.replaceChildren(tableEl);
-  updateActiveCellHighlight();
+  updateSelectionHighlight();
 }
+
+window.addEventListener('pointerup', () => {
+  if (!isSelectingCells) return;
+  isSelectingCells = false;
+  byId('table-sheet-wrap').querySelector('.sheet-table')?.classList.remove('is-selecting');
+});
 
 function refreshTableList(doc = model) {
   const tables = getTableTokens(doc);
@@ -1270,6 +1495,15 @@ function refreshTableList(doc = model) {
   }
 }
 
+function resetCellSelection(r = 0, c = 0) {
+  activeRow = r;
+  activeCol = c;
+  selStartR = r;
+  selStartC = c;
+  selEndR = r;
+  selEndC = c;
+}
+
 function switchEditorTab(mode) {
   const isTable = mode === 'table';
   byId('etab-source').setAttribute('aria-selected', String(!isTable));
@@ -1290,8 +1524,7 @@ function switchEditorTab(mode) {
       });
       selectedTableIndex = closest;
     }
-    activeRow = 0;
-    activeCol = 0;
+    resetCellSelection(0, 0);
     refreshTableList();
     renderTableEditor();
   } else {
@@ -1306,8 +1539,7 @@ document.querySelector('.editor-tabs').addEventListener('click', (event) => {
 
 byId('table-selector').addEventListener('change', (event) => {
   selectedTableIndex = Number(event.target.value) || 0;
-  activeRow = 0;
-  activeCol = 0;
+  resetCellSelection(0, 0);
   renderTableEditor();
 });
 
@@ -1319,8 +1551,7 @@ byId('table-new').addEventListener('click', () => {
   const cursorLine = view.state.doc.lineAt(view.state.selection.main.head).number - 1;
   const idx = tables.findIndex((t) => cursorLine >= t.map[0] && cursorLine <= t.map[1]);
   selectedTableIndex = idx !== -1 ? idx : Math.max(0, tables.length - 1);
-  activeRow = 0;
-  activeCol = 0;
+  resetCellSelection(0, 0);
   refreshTableList();
   renderTableEditor();
   focusSheetCell(0, 0);
@@ -1330,10 +1561,13 @@ byId('table-add-row').addEventListener('click', () => {
   const token = getTableTokens()[selectedTableIndex];
   if (!token) return;
   const data = cloneTableData(token);
-  const cols = data.rawRows[0].length;
-  const insertAt = Math.min(data.rawRows.length, activeRow + 1);
-  data.rawRows.splice(insertAt, 0, Array(cols).fill(''));
-  activeRow = insertAt;
+  const cols = data.grid[0].length;
+  const anchorCell = data.grid[activeRow]?.[activeCol];
+  const insertAt = Math.min(data.grid.length, activeRow + (anchorCell?.rowspan ?? 1));
+  data.grid.splice(insertAt, 0, Array.from({ length: cols }, (_, c) => ({
+    anchor: true, r: insertAt, c, text: '', rowspan: 1, colspan: 1,
+  })));
+  resetCellSelection(insertAt, activeCol);
   applyTableEdit(token, data, true);
   focusSheetCell(activeRow, activeCol);
 });
@@ -1343,9 +1577,22 @@ byId('table-del-row').addEventListener('click', () => {
   if (!token) return;
   const data = cloneTableData(token);
   const minRows = data.format === 'pipe' && !data.caption.trim() && !data.id ? 2 : 1;
-  if (data.rawRows.length <= minRows) return;
-  data.rawRows.splice(activeRow, 1);
-  activeRow = Math.max(0, Math.min(activeRow, data.rawRows.length - 1));
+  if (data.grid.length <= minRows) return;
+  const cols = data.grid[0].length;
+  for (let c = 0; c < cols; c++) {
+    const cell = data.grid[activeRow][c];
+    if (cell.anchor && cell.rowspan > 1 && activeRow + 1 < data.grid.length) {
+      data.grid[activeRow + 1][c] = {
+        anchor: true, r: activeRow + 1, c, text: cell.text, rowspan: cell.rowspan - 1, colspan: cell.colspan,
+      };
+    } else if (!cell.anchor && cell.anchorC === c) {
+      data.grid[cell.anchorR][c].rowspan = Math.max(1, data.grid[cell.anchorR][c].rowspan - 1);
+    }
+  }
+  data.grid.splice(activeRow, 1);
+  const nextR = Math.max(0, Math.min(activeRow, data.grid.length - 1));
+  const clamped = getCellAnchor(data.grid, nextR, activeCol);
+  resetCellSelection(clamped.r, clamped.c);
   applyTableEdit(token, data, true);
   focusSheetCell(activeRow, activeCol);
 });
@@ -1354,10 +1601,13 @@ byId('table-add-col').addEventListener('click', () => {
   const token = getTableTokens()[selectedTableIndex];
   if (!token) return;
   const data = cloneTableData(token);
-  const insertAt = Math.min(data.rawRows[0].length, activeCol + 1);
-  for (const row of data.rawRows) row.splice(insertAt, 0, '');
+  const anchorCell = data.grid[activeRow]?.[activeCol];
+  const insertAt = Math.min(data.grid[0].length, activeCol + (anchorCell?.colspan ?? 1));
+  for (let r = 0; r < data.grid.length; r++) {
+    data.grid[r].splice(insertAt, 0, { anchor: true, r, c: insertAt, text: '', rowspan: 1, colspan: 1 });
+  }
   data.alignment.splice(insertAt, 0, null);
-  activeCol = insertAt;
+  resetCellSelection(activeRow, insertAt);
   applyTableEdit(token, data, true);
   focusSheetCell(activeRow, activeCol);
 });
@@ -1366,10 +1616,81 @@ byId('table-del-col').addEventListener('click', () => {
   const token = getTableTokens()[selectedTableIndex];
   if (!token) return;
   const data = cloneTableData(token);
-  if (data.rawRows[0].length <= 1) return;
-  for (const row of data.rawRows) row.splice(activeCol, 1);
+  if (data.grid[0].length <= 1) return;
+  for (let r = 0; r < data.grid.length; r++) {
+    const cell = data.grid[r][activeCol];
+    if (cell.anchor && cell.colspan > 1 && activeCol + 1 < data.grid[0].length) {
+      data.grid[r][activeCol + 1] = {
+        anchor: true, r, c: activeCol + 1, text: cell.text, rowspan: cell.rowspan, colspan: cell.colspan - 1,
+      };
+    } else if (!cell.anchor && cell.anchorR === r) {
+      data.grid[r][cell.anchorC].colspan = Math.max(1, data.grid[r][cell.anchorC].colspan - 1);
+    }
+    data.grid[r].splice(activeCol, 1);
+  }
   data.alignment.splice(activeCol, 1);
-  activeCol = Math.max(0, Math.min(activeCol, data.rawRows[0].length - 1));
+  const nextC = Math.max(0, Math.min(activeCol, data.grid[0].length - 1));
+  const clamped = getCellAnchor(data.grid, activeRow, nextC);
+  resetCellSelection(clamped.r, clamped.c);
+  applyTableEdit(token, data, true);
+  focusSheetCell(activeRow, activeCol);
+});
+
+byId('table-merge').addEventListener('click', () => {
+  const token = getTableTokens()[selectedTableIndex];
+  if (!token) return;
+  const data = cloneTableData(token);
+  const bounds = getSelectionBounds(data.grid);
+  if (!canMergeBounds(data.grid, bounds)) return;
+  const { minR, maxR, minC, maxC } = bounds;
+  const parts = [];
+  for (let r = minR; r <= maxR; r++) {
+    for (let c = minC; c <= maxC; c++) {
+      const cell = data.grid[r][c];
+      if (cell.anchor && cell.text.trim()) parts.push(cell.text.trim());
+    }
+  }
+  data.grid[minR][minC] = {
+    anchor: true,
+    r: minR,
+    c: minC,
+    text: parts.join(' '),
+    rowspan: maxR - minR + 1,
+    colspan: maxC - minC + 1,
+  };
+  for (let r = minR; r <= maxR; r++) {
+    for (let c = minC; c <= maxC; c++) {
+      if (r === minR && c === minC) continue;
+      data.grid[r][c] = { anchor: false, anchorR: minR, anchorC: minC };
+    }
+  }
+  resetCellSelection(minR, minC);
+  applyTableEdit(token, data, true);
+  focusSheetCell(minR, minC);
+});
+
+byId('table-unmerge').addEventListener('click', () => {
+  const token = getTableTokens()[selectedTableIndex];
+  if (!token) return;
+  const data = cloneTableData(token);
+  const bounds = getSelectionBounds(data.grid);
+  if (!hasMergedInBounds(data.grid, bounds)) return;
+  for (let r = bounds.minR; r <= bounds.maxR; r++) {
+    for (let c = bounds.minC; c <= bounds.maxC; c++) {
+      const cell = data.grid[r][c];
+      if (cell.anchor && (cell.rowspan > 1 || cell.colspan > 1)) {
+        const { rowspan, colspan } = cell;
+        cell.rowspan = 1;
+        cell.colspan = 1;
+        for (let rr = r; rr < r + rowspan; rr++) {
+          for (let cc = c; cc < c + colspan; cc++) {
+            if (rr === r && cc === c) continue;
+            data.grid[rr][cc] = { anchor: true, r: rr, c: cc, text: '', rowspan: 1, colspan: 1 };
+          }
+        }
+      }
+    }
+  }
   applyTableEdit(token, data, true);
   focusSheetCell(activeRow, activeCol);
 });
@@ -1388,7 +1709,7 @@ byId('table-caption-input').addEventListener('input', (event) => {
   data.caption = event.target.value;
   applyTableEdit(token, data, false);
   const minRows = data.format === 'pipe' && !data.caption.trim() && !data.id ? 2 : 1;
-  byId('table-del-row').disabled = data.rawRows.length <= minRows;
+  byId('table-del-row').disabled = data.grid.length <= minRows;
 });
 
 byId('table-format-select').addEventListener('change', (event) => {

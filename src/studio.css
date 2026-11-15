@@ -132,7 +132,9 @@ body.resizing * { cursor: col-resize !important; }
   background: #f1f5fb; color: var(--subtle); font-size: 11px; font-weight: 700; text-align: center;
   padding: 4px 6px; user-select: none;
 }
+.sheet-table td.is-selected { background: #e9eeff !important; }
 .sheet-table th.is-active, .sheet-table td.is-active { outline: 2px solid var(--accent); outline-offset: -2px; }
+.sheet-table.is-selecting { user-select: none; }
 .sheet-table tr.sheet-header-row td { background: #f8faff; font-weight: 700; }
 .sheet-cell-input {
   display: block; width: 100%; min-width: 96px; padding: 6px 8px; border: 0; background: transparent;
