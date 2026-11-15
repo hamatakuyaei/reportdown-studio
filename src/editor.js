@@ -130,6 +130,16 @@ document.querySelector('#app').innerHTML = `
       <div id="preview" tabindex="0" aria-label="A4 プレビュー"></div>
     </section>
     <div class="mobile-modes" aria-label="表示切替"><button data-mode="source" aria-pressed="true">${icon('code')} 原稿</button><button data-mode="preview" aria-pressed="false">${icon('eye')} プレビュー</button></div>
+    <div id="welcome-overlay" class="welcome-overlay" role="region" aria-label="開始画面">
+      <div class="welcome-card">
+        <img class="welcome-logo" src="${logoUrl}" alt="ReportDown Studio">
+        <p class="welcome-desc">作業するフォルダーを開いて、原稿の作成や編集を始めましょう。<br>フォルダー内に <code>.rd</code> ファイルがない場合は <code>Report.rd</code> を自動作成します。</p>
+        <div class="welcome-actions">
+          <button id="welcome-open-folder" class="primary">${icon('folder')}<span>フォルダーを開く…</span></button>
+          <button id="welcome-load-example" class="quiet">${icon('logo')}<span>サンプルを開く</span></button>
+        </div>
+      </div>
+    </div>
   </main>
   <footer class="statusbar">
     <button id="diagnostic-button" aria-expanded="false"></button>
@@ -172,20 +182,12 @@ const storageKey = 'reportdown.studio.draft.v1';
 const assets = new Map();
 const collapsedFolders = new Set();
 let currentDir = '';
-let fileName = '実験レポート.rd';
-let initial = example;
+let fileName = '';
+let initial = '';
 let githubBinding = null;
 let localBinding = null;
 let fileBusy = false;
 let documentRevision = 0;
-try {
-  const draft = JSON.parse(localStorage.getItem(storageKey));
-  if (typeof draft?.source === 'string' && typeof draft?.fileName === 'string') {
-    initial = draft.source;
-    fileName = draft.fileName;
-    if (typeof draft.github?.repository === 'string' && typeof draft.github?.path === 'string') githubBinding = draft.github;
-  }
-} catch { /* A fresh session can start without local storage. */ }
 
 class ReferenceWidget extends WidgetType {
   constructor(label, raw) {
@@ -588,6 +590,7 @@ function completeAtCursor() {
 }
 
 function replaceDocument(source, name, binding = null, local = null, dir = '') {
+  byId('welcome-overlay').hidden = true;
   documentRevision++;
   internal = true;
   const doc = parseReport(source);
@@ -748,7 +751,7 @@ async function openSelectedRdEntry(entry) {
   byId('save-status').textContent = 'フォルダーから原稿を開きました';
 }
 
-async function openFolderEntries(entries) {
+async function openFolderEntries(entries, dirHandle = null) {
   for (const url of assets.values()) URL.revokeObjectURL(url);
   assets.clear();
   collapsedFolders.clear();
@@ -762,23 +765,29 @@ async function openFolderEntries(entries) {
   byId('asset-status').textContent = `${assets.size} 件の画像を読み込み済み`;
 
   const rdEntries = entries.filter((entry) => /\.rd$/iu.test(entry.key)).sort((a, b) => a.key.localeCompare(b.key, 'ja'));
-  const candidates = rdEntries.length
-    ? rdEntries
-    : entries.filter((entry) => /\.(?:reportdown|md)$/iu.test(entry.key)).sort((a, b) => a.key.localeCompare(b.key, 'ja'));
 
-  if (candidates.length === 1) {
-    await openSelectedRdEntry(candidates[0]);
+  if (!rdEntries.length) {
+    const template = '# タイトル\n\n';
+    let binding = null;
+    if (dirHandle) {
+      try {
+        const newHandle = await dirHandle.getFileHandle('Report.rd', { create: true });
+        binding = await writeLocalFile(newHandle, template);
+      } catch { /* Fall back to unsaved buffer if folder is read-only. */ }
+    }
+    replaceDocument(template, 'Report.rd', null, binding, '');
+    byId('save-status').textContent = binding ? 'Report.rd を新規作成しました' : 'Report.rd を新規作成しました（フォルダー内の画像を読み込み済み）';
+    return;
+  }
+
+  if (rdEntries.length === 1) {
+    await openSelectedRdEntry(rdEntries[0]);
     return;
   }
 
   refresh(false, true);
-  if (!candidates.length) {
-    byId('save-status').textContent = 'フォルダー内の画像を読み込みました（.rd ファイルはありません）';
-    return;
-  }
-
   rdPickerList.replaceChildren();
-  for (const entry of candidates) {
+  for (const entry of rdEntries) {
     const button = document.createElement('button');
     button.textContent = entry.key;
     button.addEventListener('click', async () => {
@@ -794,11 +803,12 @@ async function openFolderEntries(entries) {
   rdPickerDialog.showModal();
 }
 
-byId('new-file').onclick = () => replaceDocument('# タイトル\n\n', '新規レポート.rd');
-byId('load-example').onclick = () => replaceDocument(example, '実験レポート.rd');
-byId('open-file').onclick = async () => {
+async function pickAndOpenFolder() {
   if (fileBusy) return;
-  if (!pickerAvailable('showDirectoryPicker')) return byId('folder-input').click();
+  if (!pickerAvailable('showDirectoryPicker')) {
+    byId('folder-input').click();
+    return;
+  }
   fileBusy = true;
   try {
     let dirHandle;
@@ -809,14 +819,26 @@ byId('open-file').onclick = async () => {
       dirHandle = await window.showDirectoryPicker();
     }
     const entries = await collectDirectoryEntries(dirHandle);
-    await openFolderEntries(entries);
+    await openFolderEntries(entries, dirHandle);
   } catch (error) {
     if (error.name === 'SecurityError') byId('folder-input').click();
     else if (error.name !== 'AbortError') byId('save-status').textContent = 'フォルダーを開けませんでした';
   } finally {
     fileBusy = false;
   }
+}
+
+byId('new-file').onclick = async () => {
+  if (fileBusy) return;
+  if (byId('welcome-overlay').hidden) {
+    await saveFile();
+  }
+  await pickAndOpenFolder();
 };
+byId('load-example').onclick = () => replaceDocument(example, '実験レポート.rd');
+byId('welcome-open-folder').onclick = () => pickAndOpenFolder();
+byId('welcome-load-example').onclick = () => replaceDocument(example, '実験レポート.rd');
+byId('open-file').onclick = () => pickAndOpenFolder();
 byId('document-input').onchange = async (event) => {
   const [file] = event.target.files;
   if (!file) return;
