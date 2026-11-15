@@ -35,9 +35,9 @@
 .rd-content pre { margin: 1em 0; padding: 8px; background: #f4f5f7; font-size: 9pt; white-space: pre-wrap; }
 .rd-content img { max-width: 100%; height: auto; }
 .rd-content :is(.rd-figure, .rd-table, .rd-equation) { text-align: center; margin: 1lh 0; }
-.rd-content figcaption, .rd-content caption { text-align: center; font-size: 10pt; }
+.rd-content figcaption, .rd-content .rd-table-caption { text-align: center; font-size: 10pt; }
 .rd-content figcaption { margin-top: .45em; }
-.rd-content caption { caption-side: top; margin-bottom: .45em; }
+.rd-content .rd-table-caption { margin-bottom: .45em; }
 .rd-images { display: flex; align-items: start; justify-content: center; flex-wrap: wrap; gap: 12px; }
 .rd-images img { display: block; margin: auto; max-height: 190mm; object-fit: contain; }
 .rd-subfigure { flex: 1 1 25%; min-width: 0; max-width: 100%; font-size: 9pt; }

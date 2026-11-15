@@ -50,7 +50,7 @@ test('CSV quotes and merged table cells survive typesetting', () => {
   assert.equal(table.rows[1][1].text, '東京都, 千代田区');
   assert.equal(table.rows[2][0].column, 1);
   assert.equal(table.rows[2][0].text, '行\nをまたぐ');
-  assert.match(renderReport(doc), /<caption><strong>表1\.1/);
+  assert.match(renderReport(doc), /<div class="rd-table-caption"><strong>表1\.1/);
 });
 
 test('citations are ordered by first mention and hyphen lists reset on heading change or explicit reset', () => {

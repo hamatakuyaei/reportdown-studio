@@ -308,8 +308,9 @@ md.renderer.rules.heading_open = (tokens, index, options, _env, renderer) => {
   return renderer.renderToken(tokens, index, options).trimEnd() + `<span class="rd-heading-number">${token.meta.number}</span>`;
 };
 
-function caption(tag, target, env) {
-  return `<${tag}><strong>${target.label}</strong>${target.caption ? ` <span>${inline(target.captionTokens, env)}</span>` : ''}</${tag}>`;
+function caption(tag, target, env, className = '') {
+  const cls = className ? ` class="${className}"` : '';
+  return `<${tag}${cls}><strong>${target.label}</strong>${target.caption ? ` <span>${inline(target.captionTokens, env)}</span>` : ''}</${tag}>`;
 }
 
 md.renderer.rules.rd_figure = (tokens, index, _options, env) => {
@@ -334,7 +335,7 @@ md.renderer.rules.rd_table = (tokens, index, _options, env) => {
     const align = cell.alignment ? ` class="rd-align-${cell.alignment}"` : '';
     return `<${tag}${span}${align}>${inline(cell.tokens, env)}</${tag}>`;
   }).join('')}</tr>`);
-  return `<div class="rd-table" id="${target.anchor}"${tokenRange(tokens[index], env)}><table>${caption('caption', target, env)}<tbody>${rows.join('')}</tbody></table></div>\n`;
+  return `<div class="rd-table" id="${target.anchor}"${tokenRange(tokens[index], env)}>${caption('div', target, env, 'rd-table-caption')}<table><tbody>${rows.join('')}</tbody></table></div>\n`;
 };
 
 md.renderer.rules.rd_equation = (tokens, index, _options, env) => {
