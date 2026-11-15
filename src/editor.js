@@ -182,6 +182,7 @@ const storageKey = 'reportdown.studio.draft.v1';
 const assets = new Map();
 const collapsedFolders = new Set();
 let currentDir = '';
+let activeDirHandle = null;
 let fileName = '';
 let initial = '';
 let githubBinding = null;
@@ -259,6 +260,17 @@ const editorExtensions = [
         }
       }
       insertBlock(figureMarkdownForAsset(key), { from: pos, to: pos });
+    },
+    paste: (event) => {
+      const items = [...(event.clipboardData?.items ?? [])];
+      const files = items
+        .filter((item) => item.kind === 'file' && item.type.startsWith('image/'))
+        .map((item) => item.getAsFile())
+        .filter(Boolean);
+      if (!files.length) return;
+      event.preventDefault();
+      event.stopPropagation();
+      void handlePastedImages(files);
     },
   }),
   EditorView.updateListener.of((update) => {
@@ -357,6 +369,71 @@ function figureMarkdownForAsset(key) {
   const alt = file.replace(/\.[^.]+$/, '').replace(/[\\\[\]]/g, '\\$&');
   const path = rel.split('/').map((segment) => encodeURIComponent(segment)).join('/');
   return `![${alt}](${path})`;
+}
+
+function imageExtension(file) {
+  const fromName = /\.([a-z0-9]+)$/iu.exec(file.name ?? '')?.[1]?.toLowerCase();
+  if (fromName && ['png', 'jpg', 'jpeg', 'webp', 'gif', 'svg', 'bmp', 'avif'].includes(fromName)) return fromName;
+  const map = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp', 'image/gif': 'gif', 'image/svg+xml': 'svg', 'image/bmp': 'bmp', 'image/avif': 'avif' };
+  return map[file.type] ?? 'png';
+}
+
+function uniqueAssetName(file) {
+  const ext = imageExtension(file);
+  const rawBase = file.name && !/^(?:image|blob)(?:\.[a-z0-9]+)?$/iu.test(file.name)
+    ? file.name.replace(/\.[^.]+$/, '')
+    : (() => {
+      const now = new Date();
+      const pad = (n) => String(n).padStart(2, '0');
+      return `pasted-${now.getFullYear()}${pad(now.getMonth() + 1)}${pad(now.getDate())}-${pad(now.getHours())}${pad(now.getMinutes())}${pad(now.getSeconds())}`;
+    })();
+  let candidate = `${rawBase}.${ext}`;
+  let suffix = 2;
+  while (assets.has(currentDir + candidate)) {
+    candidate = `${rawBase}-${suffix++}.${ext}`;
+  }
+  return candidate;
+}
+
+async function resolveCurrentDirHandle() {
+  if (!activeDirHandle) return null;
+  let dir = activeDirHandle;
+  for (const part of currentDir.split('/').filter(Boolean)) {
+    dir = await dir.getDirectoryHandle(part, { create: true });
+  }
+  return dir;
+}
+
+async function handlePastedImages(files) {
+  const blocks = [];
+  let savedToFolder = false;
+  let targetDir = null;
+  if (activeDirHandle) {
+    try { targetDir = await resolveCurrentDirHandle(); }
+    catch { targetDir = null; }
+  }
+  for (const file of files) {
+    const name = uniqueAssetName(file);
+    const key = currentDir + name;
+    if (targetDir) {
+      try {
+        const handle = await targetDir.getFileHandle(name, { create: true });
+        const writable = await handle.createWritable();
+        await writable.write(file);
+        await writable.close();
+        savedToFolder = true;
+      } catch { /* Fall back to in-memory object URL if folder is read-only. */ }
+    }
+    if (assets.has(key)) URL.revokeObjectURL(assets.get(key));
+    assets.set(key, URL.createObjectURL(file));
+    blocks.push(figureMarkdownForAsset(key));
+  }
+  byId('asset-status').textContent = `${assets.size} 件の画像を読み込み済み`;
+  insertBlock(blocks.join('\n\n'));
+  refresh(false, true);
+  if (savedToFolder) {
+    byId('save-status').textContent = `画像をフォルダーに保存して挿入しました（${files.length} 件）`;
+  }
 }
 
 function showOutline(doc) {
@@ -752,6 +829,7 @@ async function openSelectedRdEntry(entry) {
 }
 
 async function openFolderEntries(entries, dirHandle = null) {
+  activeDirHandle = dirHandle;
   for (const url of assets.values()) URL.revokeObjectURL(url);
   assets.clear();
   collapsedFolders.clear();
