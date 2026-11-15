@@ -65,18 +65,44 @@ document.querySelector('#app').innerHTML = `
     </aside>
     <div class="resizer" data-resize="sidebar" role="separator" aria-orientation="vertical" aria-label="サイドバーの幅を変更"></div>
     <section class="source-panel panel" aria-label="原稿エディタ">
-      <div class="panel-heading"><div class="panel-title">${icon('code')}<span>原稿</span></div><span id="filename" class="file-label"></span></div>
-      <div class="editor-toolbar" aria-label="構文を挿入">
-        <button class="tool" data-insert="heading" title="見出しを挿入">H<span class="sr-only">見出し</span></button>
-        <button class="tool" data-insert="image" title="画像を挿入">${icon('figure')}<span class="sr-only">画像</span></button>
-        <button class="tool" data-insert="table" title="表を挿入">${icon('table')}<span class="sr-only">表</span></button>
-        <button class="tool" data-insert="equation" title="数式を挿入">∑<span class="sr-only">数式</span></button>
-        <button class="tool" data-insert="page" title="改ページを挿入">↧<span class="sr-only">改ページ</span></button>
-        <span class="toolbar-divider"></span>
-        <button class="tool" id="references" title="相互参照を挿入" aria-expanded="false">${icon('link')}<span>参照</span></button>
-        <div id="reference-menu" class="reference-menu" hidden></div>
+      <div class="panel-heading">
+        <div class="editor-tabs" role="tablist" aria-label="エディタ切替">
+          <button class="editor-tab" role="tab" id="etab-source" data-editor-tab="source" aria-selected="true" aria-controls="source-view">${icon('code')}<span>原稿</span></button>
+          <button class="editor-tab" role="tab" id="etab-table" data-editor-tab="table" aria-selected="false" aria-controls="table-view">${icon('table')}<span>表エディタ</span></button>
+        </div>
+        <span id="filename" class="file-label"></span>
       </div>
-      <div id="editor"></div>
+      <div id="source-view" class="editor-view" role="tabpanel" aria-labelledby="etab-source">
+        <div class="editor-toolbar" aria-label="構文を挿入">
+          <button class="tool" data-insert="heading" title="見出しを挿入">H<span class="sr-only">見出し</span></button>
+          <button class="tool" data-insert="image" title="画像を挿入">${icon('figure')}<span class="sr-only">画像</span></button>
+          <button class="tool" data-insert="table" title="表を挿入">${icon('table')}<span class="sr-only">表</span></button>
+          <button class="tool" data-insert="equation" title="数式を挿入">∑<span class="sr-only">数式</span></button>
+          <button class="tool" data-insert="page" title="改ページを挿入">↧<span class="sr-only">改ページ</span></button>
+          <span class="toolbar-divider"></span>
+          <button class="tool" id="references" title="相互参照を挿入" aria-expanded="false">${icon('link')}<span>参照</span></button>
+          <div id="reference-menu" class="reference-menu" hidden></div>
+        </div>
+        <div id="editor"></div>
+      </div>
+      <div id="table-view" class="editor-view" role="tabpanel" aria-labelledby="etab-table" hidden>
+        <div class="table-toolbar">
+          <select id="table-selector" aria-label="編集する表を選択"></select>
+          <button id="table-new" class="quiet" title="新しい表を挿入">+ 新規表</button>
+          <button id="table-add-row" class="quiet" title="行を追加">+ 行</button>
+          <button id="table-del-row" class="quiet" title="選択行を削除">- 行</button>
+          <button id="table-add-col" class="quiet" title="列を追加">+ 列</button>
+          <button id="table-del-col" class="quiet" title="選択列を削除">- 列</button>
+          <button id="table-jump" class="quiet" title="原稿の該当行へ移動">原稿へ移動</button>
+        </div>
+        <div class="table-meta-bar">
+          <label>表題<input id="table-caption-input" type="text" placeholder="例: 測定結果" spellcheck="false"></label>
+          <label>形式<select id="table-format-select"><option value="pipe">パイプ表</option><option value="csv">CSV</option><option value="tsv">TSV</option></select></label>
+          <label>列の配置<select id="table-align-select"><option value="">標準</option><option value="left">左揃え</option><option value="center">中央</option><option value="right">右揃え</option></select></label>
+        </div>
+        <div id="table-sheet-wrap" class="sheet-wrap"></div>
+        <div class="sheet-hint">Enter / Tab / 矢印キーでセル移動 · Excel / TSV 貼り付け対応 · 編集内容は即座に原稿へ反映</div>
+      </div>
     </section>
     <div class="resizer" data-resize="preview" role="separator" aria-orientation="vertical" aria-label="エディタとプレビューの幅を変更"></div>
     <section class="preview-panel panel" aria-label="組版プレビュー">
@@ -512,6 +538,7 @@ function refresh(force = false, layoutChanged = false) {
   showOutline(doc);
   showFigures(doc);
   showEquations(doc);
+  refreshTableList(doc);
   const html = renderReport(doc, { resolveImage, sourceLines: true });
   activeLayout = layOutReport(html, staging, preview, () => revision === generation).then((result) => {
     if (!result || revision !== generation) return;
@@ -953,6 +980,432 @@ document.querySelector('.side-tabs').addEventListener('click', (event) => {
     button.setAttribute('aria-selected', String(active));
     byId(button.getAttribute('aria-controls')).hidden = !active;
   }
+});
+
+let selectedTableIndex = 0;
+let activeRow = 0;
+let activeCol = 0;
+let tableEditLock = false;
+
+function getTableTokens(doc = model) {
+  return doc.tokens.filter((token) => token.type === 'rd_table' && Array.isArray(token.map));
+}
+
+function colLabel(index) {
+  let n = index;
+  let label = '';
+  do {
+    label = String.fromCharCode(65 + (n % 26)) + label;
+    n = Math.floor(n / 26) - 1;
+  } while (n >= 0);
+  return label;
+}
+
+function escapePipeCell(value) {
+  return String(value ?? '').replace(/\r?\n/g, ' ').replace(/(?<!\\)\|/g, '\\|').trim();
+}
+
+function escapeDelimitedCell(value, delimiter) {
+  const text = String(value ?? '');
+  const needsQuote = delimiter === '\t' ? /[\t"\r\n]/.test(text) : /[,"\r\n]/.test(text);
+  return needsQuote ? `"${text.replace(/"/g, '""')}"` : text;
+}
+
+function cloneTableData(token) {
+  const meta = token.meta;
+  const raw = meta.rawRows?.length ? meta.rawRows : [['', ''], ['', '']];
+  const cols = Math.max(1, ...raw.map((row) => row.length));
+  const rawRows = raw.map((row) => Array.from({ length: cols }, (_, c) => String(row[c] ?? '')));
+  const alignment = Array.from({ length: cols }, (_, c) => meta.alignment?.[c] ?? null);
+  return {
+    format: meta.format || 'pipe',
+    caption: meta.caption || '',
+    id: meta.id && !meta.id.startsWith('rd-') ? meta.id : '',
+    alignment,
+    rawRows,
+  };
+}
+
+function serializeTable({ format, caption, id, alignment, rawRows }) {
+  const cols = Math.max(1, ...rawRows.map((row) => row.length));
+  const normalized = rawRows.map((row) => Array.from({ length: cols }, (_, c) => String(row[c] ?? '')));
+  const captionPart = [caption.trim(), id ? `{tbl:${id}}` : ''].filter(Boolean).join(' ');
+  if (format === 'csv' || format === 'tsv') {
+    const delimiter = format === 'tsv' ? '\t' : ',';
+    const header = `\`\`\`${format}${captionPart ? `: ${captionPart}` : ''}`;
+    const body = normalized.map((row) => row.map((cell) => escapeDelimitedCell(cell, delimiter)).join(delimiter)).join('\n');
+    return `${header}\n${body}\n\`\`\``;
+  }
+  const formatPipeRow = (cells) => (cells.length === 1 ? `| ${cells[0]} |` : cells.join(' | '));
+  const lines = [formatPipeRow(normalized[0].map(escapePipeCell))];
+  if (alignment.some(Boolean)) {
+    lines.push(formatPipeRow(Array.from({ length: cols }, (_, c) => (
+      alignment[c] === 'left' ? ':---' : alignment[c] === 'center' ? ':---:' : alignment[c] === 'right' ? '---:' : '---'
+    ))));
+  }
+  for (let r = 1; r < normalized.length; r++) {
+    lines.push(formatPipeRow(normalized[r].map(escapePipeCell)));
+  }
+  if (captionPart) lines.push(`tbl: ${captionPart}`);
+  return lines.join('\n');
+}
+
+function applyTableEdit(token, data, rebuildGrid = false) {
+  const [startLine, endLine] = token.map;
+  const from = view.state.doc.line(startLine + 1).from;
+  const to = view.state.doc.line(endLine).to;
+  const insert = serializeTable(data);
+  tableEditLock = !rebuildGrid;
+  view.dispatch({ changes: { from, to, insert } });
+  refresh(true);
+  tableEditLock = false;
+}
+
+function focusSheetCell(row, col) {
+  const input = byId('table-sheet-wrap').querySelector(`.sheet-cell-input[data-row="${row}"][data-col="${col}"]`);
+  if (input) input.focus();
+}
+
+function updateActiveCellHighlight() {
+  const wrap = byId('table-sheet-wrap');
+  for (const el of wrap.querySelectorAll('.is-active')) el.classList.remove('is-active');
+  wrap.querySelector(`.sheet-col-head[data-col="${activeCol}"]`)?.classList.add('is-active');
+  wrap.querySelector(`.sheet-row-head[data-row="${activeRow}"]`)?.classList.add('is-active');
+  wrap.querySelector(`td[data-row="${activeRow}"][data-col="${activeCol}"]`)?.classList.add('is-active');
+  const tables = getTableTokens();
+  const token = tables[selectedTableIndex];
+  if (token) {
+    const alignSelect = byId('table-align-select');
+    alignSelect.value = token.meta.alignment?.[activeCol] ?? '';
+  }
+}
+
+function renderTableEditor(doc = model) {
+  const tables = getTableTokens(doc);
+  const selector = byId('table-selector');
+  const wrap = byId('table-sheet-wrap');
+  const captionInput = byId('table-caption-input');
+  const formatSelect = byId('table-format-select');
+  const alignSelect = byId('table-align-select');
+  const hasTable = tables.length > 0;
+
+  for (const id of ['table-add-row', 'table-del-row', 'table-add-col', 'table-del-col', 'table-jump']) {
+    byId(id).disabled = !hasTable;
+  }
+  selector.disabled = !hasTable;
+  captionInput.disabled = !hasTable;
+  formatSelect.disabled = !hasTable;
+  alignSelect.disabled = !hasTable;
+
+  if (!hasTable) {
+    captionInput.value = '';
+    wrap.replaceChildren();
+    const empty = document.createElement('p');
+    empty.className = 'sheet-empty';
+    empty.textContent = '原稿に表がありません。「+ 新規表」から表を作成できます。';
+    wrap.append(empty);
+    return;
+  }
+
+  selectedTableIndex = Math.max(0, Math.min(selectedTableIndex, tables.length - 1));
+  selector.value = String(selectedTableIndex);
+  const token = tables[selectedTableIndex];
+  const data = cloneTableData(token);
+  const rows = data.rawRows.length;
+  const cols = data.rawRows[0].length;
+  activeRow = Math.max(0, Math.min(activeRow, rows - 1));
+  activeCol = Math.max(0, Math.min(activeCol, cols - 1));
+
+  captionInput.value = data.caption;
+  formatSelect.value = data.format;
+  alignSelect.disabled = data.format !== 'pipe';
+  alignSelect.value = data.alignment[activeCol] ?? '';
+  const minRows = data.format === 'pipe' && !data.caption.trim() && !data.id ? 2 : 1;
+  byId('table-del-row').disabled = rows <= minRows;
+  byId('table-del-col').disabled = cols <= 1;
+
+  const tableEl = document.createElement('table');
+  tableEl.className = 'sheet-table';
+
+  const thead = document.createElement('thead');
+  const headRow = document.createElement('tr');
+  const corner = document.createElement('th');
+  corner.className = 'sheet-corner';
+  headRow.append(corner);
+  for (let c = 0; c < cols; c++) {
+    const th = document.createElement('th');
+    th.className = 'sheet-col-head';
+    th.dataset.col = String(c);
+    th.textContent = colLabel(c);
+    headRow.append(th);
+  }
+  thead.append(headRow);
+  tableEl.append(thead);
+
+  const tbody = document.createElement('tbody');
+  for (let r = 0; r < rows; r++) {
+    const tr = document.createElement('tr');
+    if (r === 0) tr.className = 'sheet-header-row';
+    const rowHead = document.createElement('th');
+    rowHead.className = 'sheet-row-head';
+    rowHead.dataset.row = String(r);
+    rowHead.textContent = String(r + 1);
+    tr.append(rowHead);
+
+    for (let c = 0; c < cols; c++) {
+      const td = document.createElement('td');
+      td.dataset.row = String(r);
+      td.dataset.col = String(c);
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.className = 'sheet-cell-input';
+      input.value = data.rawRows[r][c];
+      input.dataset.row = String(r);
+      input.dataset.col = String(c);
+      input.setAttribute('aria-label', `${colLabel(c)}${r + 1}`);
+      if (data.alignment[c]) input.style.textAlign = data.alignment[c];
+
+      input.addEventListener('focus', () => {
+        activeRow = r;
+        activeCol = c;
+        updateActiveCellHighlight();
+      });
+
+      input.addEventListener('input', () => {
+        const latest = getTableTokens()[selectedTableIndex];
+        if (!latest) return;
+        const nextData = cloneTableData(latest);
+        nextData.rawRows[r][c] = input.value;
+        applyTableEdit(latest, nextData, false);
+      });
+
+      input.addEventListener('keydown', (event) => {
+        if (event.isComposing) return;
+        let nextR = r;
+        let nextC = c;
+        if (event.key === 'Enter') {
+          event.preventDefault();
+          nextR = event.shiftKey ? Math.max(0, r - 1) : Math.min(rows - 1, r + 1);
+        } else if (event.key === 'Tab') {
+          event.preventDefault();
+          if (event.shiftKey) {
+            if (c > 0) nextC = c - 1;
+            else if (r > 0) { nextR = r - 1; nextC = cols - 1; }
+          } else {
+            if (c + 1 < cols) nextC = c + 1;
+            else if (r + 1 < rows) { nextR = r + 1; nextC = 0; }
+          }
+        } else if (event.key === 'ArrowUp') {
+          event.preventDefault();
+          nextR = Math.max(0, r - 1);
+        } else if (event.key === 'ArrowDown') {
+          event.preventDefault();
+          nextR = Math.min(rows - 1, r + 1);
+        } else if (event.key === 'ArrowLeft' && input.selectionStart === 0 && input.selectionEnd === 0) {
+          event.preventDefault();
+          nextC = Math.max(0, c - 1);
+        } else if (event.key === 'ArrowRight' && input.selectionStart === input.value.length && input.selectionEnd === input.value.length) {
+          event.preventDefault();
+          nextC = Math.min(cols - 1, c + 1);
+        } else {
+          return;
+        }
+        if (nextR !== r || nextC !== c) focusSheetCell(nextR, nextC);
+      });
+
+      input.addEventListener('paste', (event) => {
+        const text = event.clipboardData?.getData('text/plain');
+        if (!text || (!text.includes('\t') && !text.includes('\n'))) return;
+        event.preventDefault();
+        const latest = getTableTokens()[selectedTableIndex];
+        if (!latest) return;
+        const nextData = cloneTableData(latest);
+        const pastedRows = text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n').map((line) => line.split('\t'));
+        const neededRows = Math.max(nextData.rawRows.length, r + pastedRows.length);
+        const neededCols = Math.max(nextData.rawRows[0].length, c + Math.max(...pastedRows.map((p) => p.length)));
+        while (nextData.rawRows.length < neededRows) nextData.rawRows.push(Array(neededCols).fill(''));
+        for (const row of nextData.rawRows) {
+          while (row.length < neededCols) row.push('');
+        }
+        while (nextData.alignment.length < neededCols) nextData.alignment.push(null);
+        for (let pr = 0; pr < pastedRows.length; pr++) {
+          for (let pc = 0; pc < pastedRows[pr].length; pc++) {
+            nextData.rawRows[r + pr][c + pc] = pastedRows[pr][pc];
+          }
+        }
+        applyTableEdit(latest, nextData, true);
+        focusSheetCell(r, c);
+      });
+
+      td.append(input);
+      tr.append(td);
+    }
+    tbody.append(tr);
+  }
+  tableEl.append(tbody);
+  wrap.replaceChildren(tableEl);
+  updateActiveCellHighlight();
+}
+
+function refreshTableList(doc = model) {
+  const tables = getTableTokens(doc);
+  const selector = byId('table-selector');
+  selector.replaceChildren();
+  tables.forEach((token, index) => {
+    const option = document.createElement('option');
+    option.value = String(index);
+    const label = token.meta.label || `表 ${index + 1}`;
+    const caption = token.meta.caption ? ` ${token.meta.caption}` : ` (${token.map[0] + 1}行)`;
+    option.textContent = `${label}${caption}`;
+    selector.append(option);
+  });
+  if (tables.length) {
+    selectedTableIndex = Math.max(0, Math.min(selectedTableIndex, tables.length - 1));
+    selector.value = String(selectedTableIndex);
+  } else {
+    selectedTableIndex = 0;
+  }
+  if (!byId('table-view').hidden && !tableEditLock) {
+    renderTableEditor(doc);
+  }
+}
+
+function switchEditorTab(mode) {
+  const isTable = mode === 'table';
+  byId('etab-source').setAttribute('aria-selected', String(!isTable));
+  byId('etab-table').setAttribute('aria-selected', String(isTable));
+  byId('source-view').hidden = isTable;
+  byId('table-view').hidden = !isTable;
+  if (isTable) {
+    const cursorLine = view.state.doc.lineAt(view.state.selection.main.head).number - 1;
+    const tables = getTableTokens();
+    const matchIndex = tables.findIndex((t) => cursorLine >= t.map[0] && cursorLine < t.map[1]);
+    if (matchIndex !== -1) selectedTableIndex = matchIndex;
+    else if (tables.length) {
+      let closest = 0;
+      let bestDist = Infinity;
+      tables.forEach((t, i) => {
+        const dist = Math.abs(t.map[0] - cursorLine);
+        if (dist < bestDist) { bestDist = dist; closest = i; }
+      });
+      selectedTableIndex = closest;
+    }
+    activeRow = 0;
+    activeCol = 0;
+    refreshTableList();
+    renderTableEditor();
+  } else {
+    view.focus();
+  }
+}
+
+document.querySelector('.editor-tabs').addEventListener('click', (event) => {
+  const tab = event.target.closest('[data-editor-tab]');
+  if (tab) switchEditorTab(tab.dataset.editorTab);
+});
+
+byId('table-selector').addEventListener('change', (event) => {
+  selectedTableIndex = Number(event.target.value) || 0;
+  activeRow = 0;
+  activeCol = 0;
+  renderTableEditor();
+});
+
+byId('table-new').addEventListener('click', () => {
+  const template = '項目 | 値 | 備考\nA | 10 | \nB | 20 | \ntbl: 新しい表';
+  insertBlock(template);
+  refresh(true);
+  const tables = getTableTokens();
+  const cursorLine = view.state.doc.lineAt(view.state.selection.main.head).number - 1;
+  const idx = tables.findIndex((t) => cursorLine >= t.map[0] && cursorLine <= t.map[1]);
+  selectedTableIndex = idx !== -1 ? idx : Math.max(0, tables.length - 1);
+  activeRow = 0;
+  activeCol = 0;
+  refreshTableList();
+  renderTableEditor();
+  focusSheetCell(0, 0);
+});
+
+byId('table-add-row').addEventListener('click', () => {
+  const token = getTableTokens()[selectedTableIndex];
+  if (!token) return;
+  const data = cloneTableData(token);
+  const cols = data.rawRows[0].length;
+  const insertAt = Math.min(data.rawRows.length, activeRow + 1);
+  data.rawRows.splice(insertAt, 0, Array(cols).fill(''));
+  activeRow = insertAt;
+  applyTableEdit(token, data, true);
+  focusSheetCell(activeRow, activeCol);
+});
+
+byId('table-del-row').addEventListener('click', () => {
+  const token = getTableTokens()[selectedTableIndex];
+  if (!token) return;
+  const data = cloneTableData(token);
+  const minRows = data.format === 'pipe' && !data.caption.trim() && !data.id ? 2 : 1;
+  if (data.rawRows.length <= minRows) return;
+  data.rawRows.splice(activeRow, 1);
+  activeRow = Math.max(0, Math.min(activeRow, data.rawRows.length - 1));
+  applyTableEdit(token, data, true);
+  focusSheetCell(activeRow, activeCol);
+});
+
+byId('table-add-col').addEventListener('click', () => {
+  const token = getTableTokens()[selectedTableIndex];
+  if (!token) return;
+  const data = cloneTableData(token);
+  const insertAt = Math.min(data.rawRows[0].length, activeCol + 1);
+  for (const row of data.rawRows) row.splice(insertAt, 0, '');
+  data.alignment.splice(insertAt, 0, null);
+  activeCol = insertAt;
+  applyTableEdit(token, data, true);
+  focusSheetCell(activeRow, activeCol);
+});
+
+byId('table-del-col').addEventListener('click', () => {
+  const token = getTableTokens()[selectedTableIndex];
+  if (!token) return;
+  const data = cloneTableData(token);
+  if (data.rawRows[0].length <= 1) return;
+  for (const row of data.rawRows) row.splice(activeCol, 1);
+  data.alignment.splice(activeCol, 1);
+  activeCol = Math.max(0, Math.min(activeCol, data.rawRows[0].length - 1));
+  applyTableEdit(token, data, true);
+  focusSheetCell(activeRow, activeCol);
+});
+
+byId('table-jump').addEventListener('click', () => {
+  const token = getTableTokens()[selectedTableIndex];
+  if (!token) return;
+  switchEditorTab('source');
+  jumpToLine(token.map[0] + 1);
+});
+
+byId('table-caption-input').addEventListener('input', (event) => {
+  const token = getTableTokens()[selectedTableIndex];
+  if (!token) return;
+  const data = cloneTableData(token);
+  data.caption = event.target.value;
+  applyTableEdit(token, data, false);
+  const minRows = data.format === 'pipe' && !data.caption.trim() && !data.id ? 2 : 1;
+  byId('table-del-row').disabled = data.rawRows.length <= minRows;
+});
+
+byId('table-format-select').addEventListener('change', (event) => {
+  const token = getTableTokens()[selectedTableIndex];
+  if (!token) return;
+  const data = cloneTableData(token);
+  data.format = event.target.value;
+  applyTableEdit(token, data, true);
+});
+
+byId('table-align-select').addEventListener('change', (event) => {
+  const token = getTableTokens()[selectedTableIndex];
+  if (!token) return;
+  const data = cloneTableData(token);
+  data.alignment[activeCol] = event.target.value || null;
+  applyTableEdit(token, data, true);
+  focusSheetCell(activeRow, activeCol);
 });
 
 for (const resizer of document.querySelectorAll('.resizer')) {

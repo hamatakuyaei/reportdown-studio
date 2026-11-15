@@ -149,9 +149,9 @@ export function blocks(md) {
       state.line = next;
       return true;
     };
-    const table = (next, rows, alignment, caption, idLine) => {
+    const table = (next, rows, alignment, caption, idLine, format = 'pipe') => {
       if (silent) return true;
-      return emit('rd_table', next, { ...caption, caption: caption.text, kind: 'tbl', idLine, rows: layoutTable(rows, alignment, warn) });
+      return emit('rd_table', next, { ...caption, caption: caption.text, kind: 'tbl', idLine, format, alignment, rawRows: rows, rows: layoutTable(rows, alignment, warn) });
     };
     const skipBlank = (index) => {
       while (index < end && state.isEmpty(index)) index++;
@@ -186,7 +186,7 @@ export function blocks(md) {
       }
       const { rows, quoted } = delimitedRows(content, fence[2] === 'tsv' ? '\t' : ',');
       if (quoted) warn('区切り表の引用符が閉じられていません。');
-      return table(after, rows, [], withIdentifier(fence[3] ?? '', 'tbl'), start);
+      return table(after, rows, [], withIdentifier(fence[3] ?? '', 'tbl'), start, fence[2]);
     }
 
     if (first === '$$' || /^\$\$.+\$\$(?:\s*\{.*\})?$/u.test(first)) {
