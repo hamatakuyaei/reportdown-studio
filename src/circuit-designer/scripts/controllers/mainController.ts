@@ -278,13 +278,10 @@ export class MainController {
 			script.src = "https://cdn.jsdelivr.net/npm/mathjax@3/es5/tex-svg.js"
 			document.head.appendChild(script)
 
-			script.addEventListener(
-				"load",
-				function () {
-					resolve("")
-				},
-				false
-			)
+			const done = () => resolve("")
+			script.addEventListener("load", done, false)
+			script.addEventListener("error", done, false)
+			setTimeout(done, 10000)
 		})
 		return promise
 	}
