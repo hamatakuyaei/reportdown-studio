@@ -447,22 +447,34 @@ export class CanvasController {
 		const modeScale = evt.deltaMode === 1 ? 16 : evt.deltaMode === 2 ? rect.height : 1
 		const rawDx = evt.deltaX * modeScale
 		const rawDy = evt.deltaY * modeScale
+		const box = this.canvas.viewbox()
 
 		if (evt.ctrlKey || evt.metaKey) {
 			const delta = rawDy !== 0 ? rawDy : rawDx
 			if (delta === 0) return
-			const focus = CanvasController.eventToPoint(evt, false)
-			const steps = Math.min(3, Math.max(0.25, Math.abs(delta) / 100))
-			const factor = delta < 0 ? Math.pow(1 + this.zoomFactor, steps) : 1 / Math.pow(1 + this.zoomFactor, steps)
-			const nextZoom = Math.max(this.zoomMin, Math.min(this.zoomMax, this.zoomCurrent * factor))
-			if (nextZoom === this.zoomCurrent) return
+
+			const currentZoom = rect.width / box.w
+			const factor = Math.exp(-delta * 0.0018)
+			const nextZoom = Math.max(this.zoomMin, Math.min(this.zoomMax, currentZoom * factor))
+			const appliedFactor = nextZoom / currentZoom
+			if (Math.abs(appliedFactor - 1) < 1e-6) return
+
+			const rx = Math.max(0, Math.min(1, (evt.clientX - rect.left) / rect.width))
+			const ry = Math.max(0, Math.min(1, (evt.clientY - rect.top) / rect.height))
+			const focusX = box.x + rx * box.w
+			const focusY = box.y + ry * box.h
+
+			const newW = box.w / appliedFactor
+			const newH = box.h / appliedFactor
+			const newX = focusX - rx * newW
+			const newY = focusY - ry * newH
+
 			this.zoomCurrent = nextZoom
-			this.canvas.zoom(nextZoom, focus)
+			this.canvas.viewbox(newX, newY, newW, newH)
 			this.movePaper({ detail: { level: nextZoom } } as CustomEvent<WheelZoomEventDetail>)
 			return
 		}
 
-		const box = this.canvas.viewbox()
 		const scaleX = box.w / rect.width
 		const scaleY = box.h / rect.height
 
