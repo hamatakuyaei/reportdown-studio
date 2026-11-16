@@ -765,8 +765,14 @@ export class MainController {
 		})
 
 		//save/load
-		hotkeys("ctrl+s,command+s", () => {
-			SaveController.instance.save()
+		hotkeys("ctrl+s,command+s", (ev) => {
+			ev.preventDefault()
+			const bridge = (window as unknown as { circuitBridge?: { onSaveRequest?: () => void } }).circuitBridge
+			if (bridge?.onSaveRequest) {
+				bridge.onSaveRequest()
+			} else {
+				SaveController.instance.save()
+			}
 			return false
 		})
 		hotkeys("ctrl+o,command+o", () => {
