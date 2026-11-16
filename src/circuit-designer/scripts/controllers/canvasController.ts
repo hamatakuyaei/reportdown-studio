@@ -86,6 +86,15 @@ export class CanvasController {
 	 */
 	public draggingFromInput: HTMLElement = null
 
+	private pendingPanZoom = false
+	private pendingPanningActive = true
+	private pendingResetView = false
+
+	private hasValidBounds(): boolean {
+		const rect = this.canvas.node.getBoundingClientRect()
+		return rect.width > 0 && rect.height > 0
+	}
+
 	/**
 	 * Create the canvas controller.
 	 * @param {SVG.Svg} canvas - the (wrapped) svg element
@@ -200,13 +209,23 @@ export class CanvasController {
 		}
 		if (settings.viewBox) {
 			this.canvas.viewbox(settings.viewBox)
-			this.canvas.zoom(settings.viewZoom, new SVG.Point())
 			this.zoomCurrent = settings.viewZoom
-			this.onResizeCanvas()
+			if (this.hasValidBounds()) {
+				this.canvas.zoom(settings.viewZoom, new SVG.Point())
+				this.onResizeCanvas()
+			}
+			this.pendingResetView = false
 		}
 	}
 
 	public resetView() {
+		if (!this.hasValidBounds()) {
+			this.pendingResetView = true
+			this.canvas.viewbox(new SVG.Box(-40, -560, 800, 600))
+			this.zoomCurrent = 2
+			return
+		}
+		this.pendingResetView = false
 		// shift whole canvas down such that the origin is in the bottom left corner
 		let box = this.canvas.viewbox()
 		box.x = 0
@@ -246,8 +265,11 @@ export class CanvasController {
 			canvasBox = new SVG.Box(bbox.cx - newSize.x / 2, bbox.cy - newSize.y / 2, newSize.x, newSize.y)
 			this.canvas.viewbox(canvasBox)
 			this.zoomCurrent *= zoomFactor
-			this.canvas.zoom(this.zoomCurrent, new SVG.Point(bbox.cx, bbox.cy))
-			this.onResizeCanvas()
+			if (this.hasValidBounds()) {
+				this.canvas.zoom(this.zoomCurrent, new SVG.Point(bbox.cx, bbox.cy))
+				this.onResizeCanvas()
+			}
+			this.pendingResetView = false
 		} else {
 			this.resetView()
 		}
@@ -357,6 +379,12 @@ export class CanvasController {
 	 * Removes listeners from the canvas.
 	 */
 	public deactivatePanning() {
+		if (!this.hasValidBounds()) {
+			this.pendingPanZoom = true
+			this.pendingPanningActive = false
+			return
+		}
+		this.pendingPanZoom = false
 		// this listener must be inserted after the normal panZoom listeners --> unregister first
 		this.canvas.off("wheel.panZoom", this.movePaper)
 		// re-init pan & zoom
@@ -384,6 +412,12 @@ export class CanvasController {
 	 * Adds listeners to the canvas.
 	 */
 	public activatePanning() {
+		if (!this.hasValidBounds()) {
+			this.pendingPanZoom = true
+			this.pendingPanningActive = true
+			return
+		}
+		this.pendingPanZoom = false
 		// this listener must be inserted after the normal panZoom listeners --> unregister first
 		this.canvas.off("wheel.panZoom", this.movePaper)
 		// init pan & zoom
@@ -467,6 +501,13 @@ export class CanvasController {
 	 */
 	private onResizeCanvas() {
 		const newCanvasBounds = this.canvas.node.getBoundingClientRect()
+		if (newCanvasBounds.width <= 0 || newCanvasBounds.height <= 0) {
+			if (!this.canvasBounds) {
+				this.canvas.viewbox(new SVG.Box(0, 0, 800, 600))
+			}
+			return
+		}
+		const isFirstValidLayout = !this.canvasBounds
 		/** @type {SVG.Box} */
 		const oldViewbox: SVG.Box = this.canvas.viewbox() || new SVG.Box()
 		const zoom =
@@ -498,6 +539,19 @@ export class CanvasController {
 		this.movePaper(customEvent) // fixes axis
 
 		this.canvasBounds = newCanvasBounds
+
+		if (isFirstValidLayout && this.pendingResetView) {
+			this.resetView()
+		}
+		if (this.pendingPanZoom) {
+			const shouldActivate = this.pendingPanningActive
+			this.pendingPanZoom = false
+			if (shouldActivate) {
+				this.activatePanning()
+			} else {
+				this.deactivatePanning()
+			}
+		}
 	}
 
 	/**

@@ -31,13 +31,27 @@ export let textToSVG: TextToSVG
 
 export function loadTextConverter() {
 	return new Promise<void>((resolve) => {
-		TextToSVG.load(
-			"https://cdn.jsdelivr.net/gh/dreampulse/computer-modern-web-font@master/font/Serif/cmunrm.woff",
-			(err, tTSVG) => {
-				textToSVG = tTSVG
+		let settled = false
+		const finish = () => {
+			if (!settled) {
+				settled = true
 				resolve()
 			}
-		)
+		}
+		setTimeout(finish, 10000)
+		try {
+			TextToSVG.load(
+				"https://cdn.jsdelivr.net/gh/dreampulse/computer-modern-web-font@master/font/Serif/cmunrm.woff",
+				(err, tTSVG) => {
+					if (!err && tTSVG) {
+						textToSVG = tTSVG
+					}
+					finish()
+				}
+			)
+		} catch {
+			finish()
+		}
 	})
 }
 

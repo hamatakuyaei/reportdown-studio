@@ -1,6 +1,7 @@
 import * as SVG from "@svgdotjs/svg.js"
 import {
 	MainController,
+	CanvasController,
 	SelectionController,
 	EnvironmentVariableController,
 	SaveController,
@@ -50,6 +51,9 @@ function loadJson(jsonText: string) {
 	}
 	SelectionController.instance.deactivateSelection()
 	SelectionController.instance.activateSelection()
+	if (MainController.instance.circuitComponents.length > 0) {
+		CanvasController.instance.fitView()
+	}
 }
 
 function exportSvg(): string {

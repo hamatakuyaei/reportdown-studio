@@ -133,10 +133,13 @@ export class MainController {
 		this.darkMode = this.currentTheme === "dark"
 		switchElement.checked = this.darkMode
 
-		let mathJaxPromise = this.loadMathJax()
+		let mathJaxPromise = this.loadMathJax().catch(() => {})
 		let canvasPromise = this.initCanvas()
 		let symbolsDBPromise = this.initSymbolDB()
-		let fontPromise = Promise.all([document.fonts.load("1em Computer Modern Serif"), loadTextConverter()])
+		let fontPromise = Promise.all([
+			document.fonts.load("1em Computer Modern Serif").catch(() => {}),
+			loadTextConverter().catch(() => {}),
+		])
 
 		MainController.appVersion = version
 		document.addEventListener("DOMContentLoaded", () => {
@@ -233,6 +236,9 @@ export class MainController {
 			MainController.instance.updateTheme()
 			PropertyController.instance.update()
 			this.isInitDone = true
+		}).catch((err) => {
+			console.error("CircuiTikZ Designer init error:", err)
+			document.getElementById("loadingSpinner")?.classList.add("d-none")
 		})
 	}
 
