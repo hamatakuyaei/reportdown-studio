@@ -347,8 +347,10 @@ function syncModel(force = false) {
     pending = ChangeSet.empty(view.state.doc.length);
     model = latest;
     if (widgetModel !== latest) {
-      const widgets = latest.references.filter(({ meta }) => meta.target).map(({ from, to, meta }) =>
-        Decoration.replace({ widget: new ReferenceWidget(meta.target.label, meta.raw) }).range(from, to));
+      const widgets = latest.references.filter(({ meta }) => meta.target).map(({ from, to, meta }) => {
+        const end = latest.source[to] === ' ' ? to + 1 : to;
+        return Decoration.replace({ widget: new ReferenceWidget(meta.target.label, meta.raw) }).range(from, end);
+      });
       view.dispatch({ effects: setReferences.of(Decoration.set(widgets, true)), annotations: Transaction.addToHistory.of(false) });
       widgetModel = latest;
     }
@@ -813,6 +815,11 @@ function acceptReferenceSuggest() {
   const edit = insertReference(doc, resolvedTarget, from, to);
   closeReferenceSuggest();
   if (!edit) return false;
+  if (doc.source[to] !== ' ') {
+    const refChange = edit.changes[edit.changes.length - 1];
+    refChange.insert += ' ';
+    edit.selection.anchor += 1;
+  }
   view.dispatch(edit);
   view.focus();
   return true;
