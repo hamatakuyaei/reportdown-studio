@@ -765,14 +765,27 @@ export class MainController {
 		})
 
 		//save/load
-		hotkeys("ctrl+s,command+s", (ev) => {
+		const triggerSave = (ev: KeyboardEvent) => {
 			ev.preventDefault()
+			ev.stopPropagation()
 			const bridge = (window as unknown as { circuitBridge?: { onSaveRequest?: () => void } }).circuitBridge
 			if (bridge?.onSaveRequest) {
 				bridge.onSaveRequest()
 			} else {
 				SaveController.instance.save()
 			}
+		}
+		document.addEventListener(
+			"keydown",
+			(ev) => {
+				if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && !ev.shiftKey && ev.key.toLowerCase() === "s") {
+					triggerSave(ev)
+				}
+			},
+			true
+		)
+		hotkeys("ctrl+s,command+s", (ev) => {
+			triggerSave(ev)
 			return false
 		})
 		hotkeys("ctrl+o,command+o", () => {

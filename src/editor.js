@@ -178,7 +178,11 @@ document.querySelector('#app').innerHTML = `
     <div class="lightbox-body"><img id="lightbox-img" alt=""></div>
     <p id="lightbox-caption" class="lightbox-caption"></p>
   </dialog>
-  <div id="asset-context-menu" class="context-menu" hidden><button id="asset-insert-new">図を新規挿入</button></div>
+  <div id="asset-context-menu" class="context-menu" hidden>
+    <button id="asset-insert-new">図を新規挿入</button>
+    <button id="asset-duplicate" hidden>複製</button>
+    <button id="asset-rename">名前を変更</button>
+  </div>
   <dialog id="rd-picker-dialog" aria-labelledby="rd-picker-title">
     <div class="github-heading"><h2 id="rd-picker-title">編集する原稿を選択</h2><button id="rd-picker-close" class="quiet">閉じる</button></div>
     <p class="muted">フォルダー内に複数の原稿ファイルがあります。開くファイルを選んでください。</p>
@@ -195,6 +199,7 @@ const staging = byId('staging');
 const workspace = document.querySelector('.workspace');
 const storageKey = 'reportdown.studio.draft.v1';
 const assets = new Map();
+const assetHandles = new Map();
 const assetSignatures = new Map();
 const circuitTexts = new Map();
 const circuitHandles = new Map();
@@ -1184,6 +1189,7 @@ async function syncFolderImages() {
         } else {
           if (assets.has(entry.key)) URL.revokeObjectURL(assets.get(entry.key));
           assets.set(entry.key, URL.createObjectURL(file));
+          assetHandles.set(entry.key, entry.handle);
         }
         assetSignatures.set(entry.key, sig);
         changed = true;
@@ -1193,6 +1199,7 @@ async function syncFolderImages() {
       if (!seen.has(key)) {
         URL.revokeObjectURL(assets.get(key));
         assets.delete(key);
+        assetHandles.delete(key);
         assetSignatures.delete(key);
         circuitTexts.delete(key);
         circuitHandles.delete(key);
@@ -1237,6 +1244,7 @@ async function openFolderEntries(entries, dirHandle = null) {
   activeDirHandle = dirHandle;
   for (const url of assets.values()) URL.revokeObjectURL(url);
   assets.clear();
+  assetHandles.clear();
   assetSignatures.clear();
   circuitTexts.clear();
   circuitHandles.clear();
@@ -1254,6 +1262,7 @@ async function openFolderEntries(entries, dirHandle = null) {
       assetSignatures.set(entry.key, `${file.size}:${file.lastModified}`);
     } else if (isImageFile(file, entry.key)) {
       assets.set(entry.key, URL.createObjectURL(file));
+      if (entry.handle) assetHandles.set(entry.key, entry.handle);
       assetSignatures.set(entry.key, `${file.size}:${file.lastModified}`);
     }
   }
@@ -1491,9 +1500,11 @@ lightbox.addEventListener('click', (event) => {
 });
 
 const assetContextMenu = byId('asset-context-menu');
+const assetDuplicateButton = byId('asset-duplicate');
 let contextAssetKey = null;
 function openAssetContextMenu(x, y, key) {
   contextAssetKey = key;
+  assetDuplicateButton.hidden = !isCircuitFile(key);
   assetContextMenu.hidden = false;
   const maxX = window.innerWidth - assetContextMenu.offsetWidth - 8;
   const maxY = window.innerHeight - assetContextMenu.offsetHeight - 8;
@@ -1508,6 +1519,147 @@ byId('asset-insert-new').onclick = () => {
   const key = contextAssetKey;
   closeAssetContextMenu();
   if (key) insertBlock(figureMarkdownForAsset(key));
+};
+
+function splitAssetKey(key) {
+  const slash = key.lastIndexOf('/');
+  return {
+    dir: slash === -1 ? '' : key.slice(0, slash + 1),
+    base: slash === -1 ? key : key.slice(slash + 1),
+  };
+}
+
+async function resolveDirHandleForPath(dirPath) {
+  if (!activeDirHandle) return null;
+  let dir = activeDirHandle;
+  for (const part of dirPath.split('/').filter(Boolean)) {
+    dir = await dir.getDirectoryHandle(part);
+  }
+  return dir;
+}
+
+function replaceAssetReferencesInDoc(oldKey, newKey) {
+  const text = view.state.doc.toString();
+  const escaped = oldKey.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const pattern = new RegExp(`(!\\[[^\\]]*\\]\\()(\\.\\/)?${escaped}(\\))`, 'g');
+  const updated = text.replace(pattern, (_, prefix, _dotSlash, suffix) => `${prefix}${newKey}${suffix}`);
+  if (updated !== text) {
+    view.dispatch({ changes: { from: 0, to: text.length, insert: updated } });
+  }
+}
+
+async function duplicateCircuitAsset(key) {
+  if (!isCircuitFile(key)) return;
+  const { dir, base } = splitAssetKey(key);
+  const stem = base.replace(/\.ctkz$/iu, '');
+  let index = 1;
+  let candidate = `${dir}${stem}-copy.ctkz`;
+  while (assets.has(candidate) || circuitTexts.has(candidate)) {
+    index += 1;
+    candidate = `${dir}${stem}-copy-${index}.ctkz`;
+  }
+  const jsonText = circuitTexts.get(key) ?? '';
+  const svgText = circuitSvgCache.get(jsonText) ?? await renderCircuitSvg(jsonText);
+  let handle = null;
+  if (activeDirHandle) {
+    try {
+      const targetDir = await resolveDirHandleForPath(dir);
+      const newBase = splitAssetKey(candidate).base;
+      handle = await targetDir.getFileHandle(newBase, { create: true });
+      const saved = await writeLocalFile(handle, jsonText);
+      const file = await saved.handle.getFile();
+      assetSignatures.set(candidate, `${file.size}:${file.lastModified}`);
+      handle = saved.handle;
+    } catch {
+      handle = null;
+    }
+  }
+  registerCircuitAsset(candidate, jsonText, handle, svgText);
+  byId('asset-status').textContent = `${assets.size} 件の素材を読み込み済み`;
+  byId('save-status').textContent = `${candidate} に複製しました`;
+  refresh(false, true);
+}
+
+async function renameAsset(oldKey) {
+  if (!assets.has(oldKey)) return;
+  const { dir, base } = splitAssetKey(oldKey);
+  const isCircuit = isCircuitFile(oldKey);
+  const input = window.prompt('新しいファイル名を入力してください', base);
+  if (input === null) return;
+  let nextBase = input.trim().replace(/[\\/]/g, '');
+  if (!nextBase || nextBase === '.' || nextBase === '..') return;
+  if (isCircuit && !/\.ctkz$/iu.test(nextBase)) nextBase += '.ctkz';
+  const newKey = `${dir}${nextBase}`;
+  if (newKey === oldKey) return;
+  if (assets.has(newKey) || circuitTexts.has(newKey)) {
+    window.alert(`「${newKey}」はすでに存在します。別の名前を指定してください。`);
+    return;
+  }
+
+  let newHandle = null;
+  if (activeDirHandle) {
+    try {
+      const targetDir = await resolveDirHandleForPath(dir);
+      if (isCircuit) {
+        const jsonText = circuitTexts.get(oldKey) ?? '';
+        newHandle = await targetDir.getFileHandle(nextBase, { create: true });
+        const saved = await writeLocalFile(newHandle, jsonText);
+        newHandle = saved.handle;
+        const file = await newHandle.getFile();
+        assetSignatures.set(newKey, `${file.size}:${file.lastModified}`);
+      } else {
+        const oldHandle = assetHandles.get(oldKey);
+        const blob = oldHandle ? await oldHandle.getFile() : await (await fetch(assets.get(oldKey))).blob();
+        newHandle = await targetDir.getFileHandle(nextBase, { create: true });
+        const saved = await writeLocalFile(newHandle, blob);
+        newHandle = saved.handle;
+        const file = await newHandle.getFile();
+        assetSignatures.set(newKey, `${file.size}:${file.lastModified}`);
+      }
+      await targetDir.removeEntry(base).catch(() => {});
+    } catch {
+      newHandle = null;
+    }
+  }
+
+  const oldUrl = assets.get(oldKey);
+  assets.delete(oldKey);
+  assets.set(newKey, oldUrl);
+
+  if (assetSignatures.has(oldKey)) {
+    if (!assetSignatures.has(newKey)) assetSignatures.set(newKey, assetSignatures.get(oldKey));
+    assetSignatures.delete(oldKey);
+  }
+  if (assetHandles.has(oldKey) || newHandle) {
+    assetHandles.delete(oldKey);
+    if (newHandle) assetHandles.set(newKey, newHandle);
+  }
+  if (isCircuit) {
+    const jsonText = circuitTexts.get(oldKey) ?? '';
+    circuitTexts.delete(oldKey);
+    circuitTexts.set(newKey, jsonText);
+    circuitHandles.delete(oldKey);
+    if (newHandle) circuitHandles.set(newKey, newHandle);
+    if (activeCircuitKey === oldKey) {
+      activeCircuitKey = newKey;
+      updateCircuitHeader();
+    }
+  }
+
+  replaceAssetReferencesInDoc(oldKey, newKey);
+  byId('save-status').textContent = `${oldKey} を ${newKey} に変更しました`;
+  refresh(false, true);
+}
+
+assetDuplicateButton.onclick = () => {
+  const key = contextAssetKey;
+  closeAssetContextMenu();
+  if (key) void duplicateCircuitAsset(key);
+};
+byId('asset-rename').onclick = () => {
+  const key = contextAssetKey;
+  closeAssetContextMenu();
+  if (key) void renameAsset(key);
 };
 
 document.querySelector('.side-tabs').addEventListener('click', (event) => {
@@ -2499,7 +2651,11 @@ document.addEventListener('keydown', (event) => {
   }
   if (event.key.toLowerCase() === 's') {
     event.preventDefault();
-    saveFile(event.shiftKey);
+    if (!byId('circuit-view').hidden && !event.shiftKey) {
+      void saveCurrentCircuit();
+    } else {
+      saveFile(event.shiftKey);
+    }
   }
 });
 document.querySelector('.mobile-modes').addEventListener('click', (event) => {

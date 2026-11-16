@@ -163,6 +163,7 @@ export class CanvasController {
 		// Mouse wheel OR pinch zoom
 		// Wheel zoom is fired before the actual change and has no detail.box and is thus ignored. It will be handled by wheel.panZoom.
 		canvas.on("zoom", this.movePaper, this, { passive: true })
+		this.canvas.node.addEventListener("wheel", this.handleWheel.bind(this), { passive: false })
 
 		canvas.on("mousemove", (evt: MouseEvent) => {
 			this.lastCanvasPoint = CanvasController.eventToPoint(evt, false)
@@ -391,7 +392,7 @@ export class CanvasController {
 		this.canvas.panZoom({
 			panning: false, // still enabled for two finger & wheel zoom panning
 			pinchZoom: true,
-			wheelZoom: true,
+			wheelZoom: false,
 			panButton: 99, // deactivates panning using any mouse button
 			oneFingerPan: false,
 			zoomFactor: this.zoomFactor,
@@ -424,7 +425,7 @@ export class CanvasController {
 		this.canvas.panZoom({
 			panning: true,
 			pinchZoom: true,
-			wheelZoom: true,
+			wheelZoom: false,
 			panButton: 2,
 			oneFingerPan: false,
 			zoomFactor: this.zoomFactor,
@@ -436,6 +437,47 @@ export class CanvasController {
 		// done moving the picture.
 		// @param {WheelEvent} evt
 		this.canvas.on("wheel.panZoom", this.movePaper, this, { passive: true })
+	}
+
+	private handleWheel(evt: WheelEvent) {
+		evt.preventDefault()
+		if (!this.hasValidBounds()) return
+
+		const rect = this.canvas.node.getBoundingClientRect()
+		const modeScale = evt.deltaMode === 1 ? 16 : evt.deltaMode === 2 ? rect.height : 1
+		const rawDx = evt.deltaX * modeScale
+		const rawDy = evt.deltaY * modeScale
+
+		if (evt.ctrlKey || evt.metaKey) {
+			const delta = rawDy !== 0 ? rawDy : rawDx
+			if (delta === 0) return
+			const focus = CanvasController.eventToPoint(evt, false)
+			const steps = Math.min(3, Math.max(0.25, Math.abs(delta) / 100))
+			const factor = delta < 0 ? Math.pow(1 + this.zoomFactor, steps) : 1 / Math.pow(1 + this.zoomFactor, steps)
+			const nextZoom = Math.max(this.zoomMin, Math.min(this.zoomMax, this.zoomCurrent * factor))
+			if (nextZoom === this.zoomCurrent) return
+			this.zoomCurrent = nextZoom
+			this.canvas.zoom(nextZoom, focus)
+			this.movePaper({ detail: { level: nextZoom } } as CustomEvent<WheelZoomEventDetail>)
+			return
+		}
+
+		const box = this.canvas.viewbox()
+		const scaleX = box.w / rect.width
+		const scaleY = box.h / rect.height
+
+		let moveX = 0
+		let moveY = 0
+		if (evt.shiftKey) {
+			const horiz = Math.abs(rawDx) > Math.abs(rawDy) ? rawDx : rawDy
+			moveX = horiz * scaleX
+		} else {
+			moveX = rawDx * scaleX
+			moveY = rawDy * scaleY
+		}
+
+		this.canvas.viewbox(box.x + moveX, box.y + moveY, box.w, box.h)
+		this.movePaper({ detail: {} } as CustomEvent)
 	}
 
 	/**
