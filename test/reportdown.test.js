@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ChangeSet } from '@codemirror/state';
 import { parseReport, renderReport } from '../src/reportdown.js';
-import { bindNumbers, completeRelative, insertReference, renameReferences } from '../src/references.js';
+import { bindNumbers, completeRelative, filterReferenceTargets, findReferenceQuery, insertReference, parseReferenceQuery, renameReferences } from '../src/references.js';
 
 const apply = (source, changes) => [...changes].sort((a, b) => b.from - a.from).reduce((text, { from, to = from, insert }) =>
   text.slice(0, from) + insert + text.slice(to), source);
@@ -224,4 +224,39 @@ test('preview source ranges cover paragraphs, list items, figures, tables and eq
   assert.match(html, /<div class="rd-table"[^>]+data-source-start="10" data-source-end="11">/);
   assert.match(html, /<div class="rd-equation"[^>]+data-source-start="13" data-source-end="13">/);
   assert.doesNotMatch(renderReport(doc), /data-source-start/);
+});
+
+test('reference autocomplete parses @ queries and filters targets by kind and number', () => {
+  assert.deepEqual(parseReferenceQuery(''), { kind: null, rest: '' });
+  assert.deepEqual(parseReferenceQuery('f'), { kind: 'fig', rest: '' });
+  assert.deepEqual(parseReferenceQuery('fig'), { kind: 'fig', rest: '' });
+  assert.deepEqual(parseReferenceQuery('f1'), { kind: 'fig', rest: '1' });
+  assert.deepEqual(parseReferenceQuery('fig:1.2'), { kind: 'fig', rest: '1.2' });
+  assert.deepEqual(parseReferenceQuery('e'), { kind: 'eq', rest: '' });
+  assert.deepEqual(parseReferenceQuery('eq2'), { kind: 'eq', rest: '2' });
+  assert.deepEqual(parseReferenceQuery('t'), { kind: 'tbl', rest: '' });
+  assert.deepEqual(parseReferenceQuery('tbl:1'), { kind: 'tbl', rest: '1' });
+
+  assert.equal(findReferenceQuery('user@example'), null);
+  assert.deepEqual(findReferenceQuery('図は@f1', 10), { from: 12, raw: 'f1', kind: 'fig', rest: '1' });
+
+  const doc = parseReport([
+    '# 章1',
+    '![装置の図](a.png)',
+    '![回路の図](b.png)',
+    'A | B',
+    '1 | 2',
+    'tbl: 測定表 {tbl:meas}',
+    '',
+    'x = y {eq:xy}',
+    '',
+    '# 章2',
+    '![結果の図](c.png)',
+  ].join('\n'));
+
+  assert.deepEqual(filterReferenceTargets(doc.targets, parseReferenceQuery('f')).map((t) => t.label), ['図1.1', '図1.2', '図2.1']);
+  assert.deepEqual(filterReferenceTargets(doc.targets, parseReferenceQuery('f1')).map((t) => t.label), ['図1.1', '図1.2', '図2.1']);
+  assert.deepEqual(filterReferenceTargets(doc.targets, parseReferenceQuery('f1.2')).map((t) => t.label), ['図1.2']);
+  assert.deepEqual(filterReferenceTargets(doc.targets, parseReferenceQuery('e')).map((t) => t.label), ['式1.1']);
+  assert.deepEqual(filterReferenceTargets(doc.targets, parseReferenceQuery('t')).map((t) => t.label), ['表1.1']);
 });

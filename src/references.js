@@ -85,3 +85,58 @@ export function insertReference(document, target, from, to = from) {
   edits.push({ from, to, insert });
   return { changes: edits, selection: { anchor: from + shift + insert.length } };
 }
+
+export function parseReferenceQuery(raw) {
+  const prefixMatch = /^(fig|tbl|eq):(.*)$/i.exec(raw);
+  if (prefixMatch) {
+    return { kind: prefixMatch[1].toLowerCase(), rest: prefixMatch[2].trim() };
+  }
+  const shortMatch = /^(fig|tbl|eq|f|t|e)(.*)$/i.exec(raw);
+  if (shortMatch) {
+    const token = shortMatch[1].toLowerCase();
+    const kind = token.startsWith('f') ? 'fig' : token.startsWith('t') ? 'tbl' : 'eq';
+    return { kind, rest: shortMatch[2].trim() };
+  }
+  return { kind: null, rest: raw.trim() };
+}
+
+export function findReferenceQuery(beforeCursor, lineFrom = 0) {
+  const match = /(?:^|[^A-Za-z0-9_])@([^\s{}()[\]<>`'"]*)$/.exec(beforeCursor);
+  if (!match) return null;
+  const raw = match[1];
+  const atOffset = match.index + match[0].length - raw.length - 1;
+  return {
+    from: lineFrom + atOffset,
+    raw,
+    ...parseReferenceQuery(raw),
+  };
+}
+
+export function filterReferenceTargets(targets, query) {
+  const { kind, rest } = typeof query === 'string' ? parseReferenceQuery(query) : query;
+  const pool = kind ? targets.filter((target) => target.kind === kind) : targets;
+  if (!rest) return pool;
+  const needle = rest.toLowerCase();
+  const scored = [];
+  for (const target of pool) {
+    const num = (target.number ?? '').toLowerCase();
+    const label = (target.label ?? '').toLowerCase();
+    const id = (target.id ?? '').toLowerCase();
+    const caption = (target.caption ?? '').toLowerCase();
+    const content = (target.content ?? '').toLowerCase();
+    let score = 0;
+    if (num === needle) score = 100;
+    else if (num.startsWith(needle)) score = 80;
+    else if (id === needle) score = 75;
+    else if (id.startsWith(needle)) score = 65;
+    else if (num.includes(needle)) score = 50;
+    else if (label.includes(needle)) score = 45;
+    else if (caption.includes(needle)) score = 40;
+    else if (id.includes(needle)) score = 35;
+    else if (content.includes(needle)) score = 20;
+    if (score > 0) scored.push({ target, score });
+  }
+  scored.sort((a, b) => b.score - a.score || (a.target.line ?? 0) - (b.target.line ?? 0));
+  return scored.map((entry) => entry.target);
+}
+

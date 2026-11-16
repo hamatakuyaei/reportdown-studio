@@ -6,7 +6,7 @@ import 'katex/dist/katex.min.css';
 import './studio.css';
 import './paper.css';
 import { parseReport, renderMathPreview, renderReport } from './reportdown.js';
-import { bindNumbers, completeRelative, insertReference, renameReferences } from './references.js';
+import { bindNumbers, completeRelative, filterReferenceTargets, findReferenceQuery, insertReference, renameReferences } from './references.js';
 import { layOutReport } from './layout.js';
 import { example } from './example.js';
 import { connectGitHub } from './github.js';
@@ -232,15 +232,24 @@ const editorExtensions = [
   basicSetup, markdown(), EditorView.lineWrapping, referenceField,
   EditorView.contentAttributes.of({ 'aria-label': 'ReportDown 原稿', spellcheck: 'false' }),
   Prec.highest(keymap.of([
-    { key: 'Tab', run: completeAtCursor },
-    { key: 'Enter', run: completeAtCursor },
+    { key: 'ArrowDown', run: () => moveReferenceSuggest(1) },
+    { key: 'ArrowUp', run: () => moveReferenceSuggest(-1) },
+    { key: 'Escape', run: () => closeReferenceSuggest() },
+    { key: 'Tab', run: () => acceptReferenceSuggest() || completeAtCursor() },
+    { key: 'Enter', run: () => acceptReferenceSuggest() || completeAtCursor() },
     { key: 'Mod-s', run: () => { saveFile(); return true; } },
     { key: 'Mod-Shift-s', run: () => { saveFile(true); return true; } },
   ])),
   EditorView.domEventHandlers({
-    blur: () => { if (!view.composing) queueRefresh(true); },
+    blur: () => {
+      closeReferenceSuggest();
+      if (!view.composing) queueRefresh(true);
+    },
     compositionstart: () => { clearTimeout(timer); },
-    compositionend: () => { queueRefresh(); },
+    compositionend: () => {
+      queueRefresh();
+      updateReferenceSuggest();
+    },
     dragover: (event) => {
       if (event.dataTransfer?.types.includes('application/x-reportdown-asset')) {
         event.preventDefault();
@@ -281,6 +290,7 @@ const editorExtensions = [
     if (update.selectionSet || update.docChanged) {
       showCaret(update.state);
       scrollSync.cursor();
+      if (!update.view.composing) updateReferenceSuggest();
     }
     if (internal || (!update.docChanged && !update.selectionSet)) return;
     if (update.docChanged) {
@@ -337,7 +347,7 @@ function syncModel(force = false) {
     pending = ChangeSet.empty(view.state.doc.length);
     model = latest;
     if (widgetModel !== latest) {
-      const widgets = latest.references.filter(({ meta }) => meta.target && meta.target.id === meta.key).map(({ from, to, meta }) =>
+      const widgets = latest.references.filter(({ meta }) => meta.target).map(({ from, to, meta }) =>
         Decoration.replace({ widget: new ReferenceWidget(meta.target.label, meta.raw) }).range(from, to));
       view.dispatch({ effects: setReferences.of(Decoration.set(widgets, true)), annotations: Transaction.addToHistory.of(false) });
       widgetModel = latest;
@@ -689,6 +699,158 @@ function completeAtCursor() {
   if (!edit) return false;
   view.dispatch(edit);
   return true;
+}
+
+const refSuggestEl = document.createElement('div');
+refSuggestEl.id = 'ref-suggest';
+refSuggestEl.className = 'ref-suggest';
+refSuggestEl.setAttribute('role', 'listbox');
+refSuggestEl.hidden = true;
+document.body.append(refSuggestEl);
+
+let refSuggest = null;
+
+function describeTargetTitle(target) {
+  if (target.caption) return target.caption;
+  if (target.kind === 'eq' && target.content) {
+    return target.content.replace(/\s+/g, ' ').trim();
+  }
+  return target.id || target.label;
+}
+
+function positionReferenceSuggest(pos) {
+  const coords = view.coordsAtPos(pos);
+  if (!coords) {
+    closeReferenceSuggest();
+    return;
+  }
+  const margin = 8;
+  refSuggestEl.style.left = `${margin}px`;
+  refSuggestEl.style.top = `${coords.bottom + 4}px`;
+  refSuggestEl.style.bottom = 'auto';
+  const rect = refSuggestEl.getBoundingClientRect();
+  const maxLeft = Math.max(margin, window.innerWidth - rect.width - margin);
+  const left = Math.min(Math.max(margin, coords.left), maxLeft);
+  refSuggestEl.style.left = `${left}px`;
+  if (coords.bottom + 4 + rect.height > window.innerHeight - margin && coords.top - 4 - rect.height >= margin) {
+    refSuggestEl.style.top = `${coords.top - 4 - rect.height}px`;
+  }
+}
+
+function renderReferenceSuggest() {
+  if (!refSuggest) {
+    refSuggestEl.hidden = true;
+    refSuggestEl.replaceChildren();
+    return;
+  }
+  const { items, activeIndex, from } = refSuggest;
+  if (!items.length) {
+    const empty = document.createElement('div');
+    empty.className = 'ref-suggest-empty';
+    empty.textContent = '一致する参照候補がありません';
+    refSuggestEl.replaceChildren(empty);
+  } else {
+    const buttons = items.map((target, index) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = `ref-suggest-item${index === activeIndex ? ' is-active' : ''}`;
+      btn.setAttribute('role', 'option');
+      btn.setAttribute('aria-selected', String(index === activeIndex));
+
+      const badge = document.createElement('span');
+      badge.className = 'ref-suggest-badge';
+      badge.textContent = target.label;
+
+      const title = document.createElement('span');
+      title.className = 'ref-suggest-title';
+      title.textContent = describeTargetTitle(target);
+
+      const meta = document.createElement('span');
+      meta.className = 'ref-suggest-meta';
+      meta.textContent = target.id ? `#${target.id}` : `行 ${target.line}`;
+
+      btn.append(badge, title, meta);
+      btn.addEventListener('mousedown', (event) => {
+        event.preventDefault();
+        if (!refSuggest) return;
+        refSuggest.activeIndex = index;
+        acceptReferenceSuggest();
+      });
+      return btn;
+    });
+    refSuggestEl.replaceChildren(...buttons);
+    const activeEl = buttons[activeIndex];
+    if (activeEl) activeEl.scrollIntoView({ block: 'nearest' });
+  }
+  refSuggestEl.hidden = false;
+  positionReferenceSuggest(from);
+}
+
+function closeReferenceSuggest() {
+  if (!refSuggest && refSuggestEl.hidden) return false;
+  refSuggest = null;
+  refSuggestEl.hidden = true;
+  refSuggestEl.replaceChildren();
+  return true;
+}
+
+function moveReferenceSuggest(delta) {
+  if (!refSuggest || !refSuggest.items.length) return false;
+  const len = refSuggest.items.length;
+  refSuggest.activeIndex = (refSuggest.activeIndex + delta + len) % len;
+  renderReferenceSuggest();
+  return true;
+}
+
+function acceptReferenceSuggest() {
+  if (!refSuggest || !refSuggest.items.length) return false;
+  const target = refSuggest.items[refSuggest.activeIndex];
+  const { from, to } = refSuggest;
+  const doc = parseReport(view.state.doc.toString());
+  const resolvedTarget = doc.targets.find((t) =>
+    t.kind === target.kind && t.number === target.number && t.line === target.line
+  ) ?? target;
+  const edit = insertReference(doc, resolvedTarget, from, to);
+  closeReferenceSuggest();
+  if (!edit) return false;
+  view.dispatch(edit);
+  view.focus();
+  return true;
+}
+
+function updateReferenceSuggest() {
+  const sel = view.state.selection.main;
+  if (!sel.empty || !view.hasFocus) {
+    closeReferenceSuggest();
+    return;
+  }
+  const head = sel.head;
+  const line = view.state.doc.lineAt(head);
+  const before = line.text.slice(0, head - line.from);
+  const query = findReferenceQuery(before, line.from);
+  if (!query) {
+    closeReferenceSuggest();
+    return;
+  }
+  const doc = parseReport(view.state.doc.toString());
+  if (doc.references.some((ref) => ref.to === head && ref.meta.target)) {
+    closeReferenceSuggest();
+    return;
+  }
+  const items = filterReferenceTargets(doc.targets, query);
+  if (!items.length && !doc.targets.length) {
+    closeReferenceSuggest();
+    return;
+  }
+  const prevTarget = refSuggest?.items?.[refSuggest.activeIndex];
+  const prevIndex = prevTarget ? items.findIndex((t) => t.kind === prevTarget.kind && t.number === prevTarget.number && t.line === prevTarget.line) : -1;
+  refSuggest = {
+    from: query.from,
+    to: head,
+    items,
+    activeIndex: prevIndex >= 0 ? prevIndex : 0,
+  };
+  renderReferenceSuggest();
 }
 
 function replaceDocument(source, name, binding = null, local = null, dir = '') {
