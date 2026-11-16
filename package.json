@@ -25,6 +25,7 @@
     "katex": "0.19.1",
     "markdown-it": "15.0.3",
     "mermaid": "12.3.0",
+    "path-browserify": "^1.0.1",
     "prettier": "^3.10.1",
     "text-to-svg": "^3.1.5"
   },
