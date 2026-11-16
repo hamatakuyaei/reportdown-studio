@@ -2,7 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ChangeSet } from '@codemirror/state';
 import { parseReport, renderReport } from '../src/reportdown.js';
-import { bindNumbers, completeRelative, filterReferenceTargets, findReferenceQuery, insertReference, parseReferenceQuery, renameReferences } from '../src/references.js';
+import { bindNumbers, collectReferenceTargets, completeRelative, filterReferenceTargets, findReferenceQuery, insertReference, parseReferenceQuery, renameReferences } from '../src/references.js';
 
 const apply = (source, changes) => [...changes].sort((a, b) => b.from - a.from).reduce((text, { from, to = from, insert }) =>
   text.slice(0, from) + insert + text.slice(to), source);
@@ -259,4 +259,25 @@ test('reference autocomplete parses @ queries and filters targets by kind and nu
   assert.deepEqual(filterReferenceTargets(doc.targets, parseReferenceQuery('f1.2')).map((t) => t.label), ['図1.2']);
   assert.deepEqual(filterReferenceTargets(doc.targets, parseReferenceQuery('e')).map((t) => t.label), ['式1.1']);
   assert.deepEqual(filterReferenceTargets(doc.targets, parseReferenceQuery('t')).map((t) => t.label), ['表1.1']);
+});
+
+test('citation references record source spans and support @c/@cite autocomplete', () => {
+  const doc = parseReport([
+    '本文中で (@c:alpha) と @c:beta を参照します。',
+    '',
+    '- (@c:alpha) 文献A',
+    '- (@c:beta) 文献B',
+  ].join('\n'));
+
+  assert.equal(doc.citationRefs.length, 2);
+  assert.deepEqual(doc.citationRefs.map((ref) => [doc.source.slice(ref.from, ref.to), ref.meta.entries.map((e) => e.number)]), [
+    ['(@c:alpha)', [1]],
+    ['@c:beta', [2]],
+  ]);
+
+  assert.deepEqual(parseReferenceQuery('c'), { kind: 'cite', rest: '' });
+  assert.deepEqual(parseReferenceQuery('cite:1'), { kind: 'cite', rest: '1' });
+  const allTargets = collectReferenceTargets(doc);
+  assert.deepEqual(filterReferenceTargets(allTargets, parseReferenceQuery('c')).map((t) => t.label), ['(1)', '(2)']);
+  assert.deepEqual(filterReferenceTargets(allTargets, parseReferenceQuery('c2')).map((t) => t.label), ['(2)']);
 });

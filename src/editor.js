@@ -6,7 +6,7 @@ import 'katex/dist/katex.min.css';
 import './studio.css';
 import './paper.css';
 import { parseReport, renderMathPreview, renderReport } from './reportdown.js';
-import { bindNumbers, completeRelative, filterReferenceTargets, findReferenceQuery, insertReference, renameReferences } from './references.js';
+import { bindNumbers, collectReferenceTargets, completeRelative, filterReferenceTargets, findReferenceQuery, insertReference, renameReferences } from './references.js';
 import { layOutReport } from './layout.js';
 import { example } from './example.js';
 import { connectGitHub } from './github.js';
@@ -347,10 +347,23 @@ function syncModel(force = false) {
     pending = ChangeSet.empty(view.state.doc.length);
     model = latest;
     if (widgetModel !== latest) {
-      const widgets = latest.references.filter(({ meta }) => meta.target).map(({ from, to, meta }) => {
-        const end = latest.source[to] === ' ' ? to + 1 : to;
-        return Decoration.replace({ widget: new ReferenceWidget(meta.target.label, meta.raw) }).range(from, end);
-      });
+      const refWidgets = latest.references.filter(({ meta }) => meta.target).map(({ from, to, meta }) => ({
+        from,
+        end: latest.source[to] === ' ' ? to + 1 : to,
+        label: meta.target.label,
+        raw: meta.raw,
+      }));
+      const citeWidgets = (latest.citationRefs ?? [])
+        .filter(({ meta }) => meta.entries?.length && meta.entries.every(Boolean))
+        .map(({ from, to, meta }) => ({
+          from,
+          end: latest.source[to] === ' ' ? to + 1 : to,
+          label: `(${meta.entries.map((entry) => entry.number).join(', ')})`,
+          raw: meta.raw,
+        }));
+      const widgets = [...refWidgets, ...citeWidgets]
+        .sort((a, b) => a.from - b.from)
+        .map(({ from, end, label, raw }) => Decoration.replace({ widget: new ReferenceWidget(label, raw) }).range(from, end));
       view.dispatch({ effects: setReferences.of(Decoration.set(widgets, true)), annotations: Transaction.addToHistory.of(false) });
       widgetModel = latest;
     }
@@ -809,7 +822,8 @@ function acceptReferenceSuggest() {
   const target = refSuggest.items[refSuggest.activeIndex];
   const { from, to } = refSuggest;
   const doc = parseReport(view.state.doc.toString());
-  const resolvedTarget = doc.targets.find((t) =>
+  const allTargets = collectReferenceTargets(doc);
+  const resolvedTarget = allTargets.find((t) =>
     t.kind === target.kind && t.number === target.number && t.line === target.line
   ) ?? target;
   const edit = insertReference(doc, resolvedTarget, from, to);
@@ -840,12 +854,16 @@ function updateReferenceSuggest() {
     return;
   }
   const doc = parseReport(view.state.doc.toString());
-  if (doc.references.some((ref) => ref.to === head && ref.meta.target)) {
+  if (
+    doc.references.some((ref) => ref.to === head && ref.meta.target)
+    || (doc.citationRefs ?? []).some((ref) => ref.to === head && ref.meta.entries?.length && ref.meta.entries.every(Boolean))
+  ) {
     closeReferenceSuggest();
     return;
   }
-  const items = filterReferenceTargets(doc.targets, query);
-  if (!items.length && !doc.targets.length) {
+  const allTargets = collectReferenceTargets(doc);
+  const items = filterReferenceTargets(allTargets, query);
+  if (!items.length && !allTargets.length) {
     closeReferenceSuggest();
     return;
   }

@@ -139,6 +139,10 @@ function resolveReferences(state) {
       const segment = positions.find(({ offset, length }) => meta.from >= offset && meta.to <= offset + length);
       const line = segment?.line ?? fallbackLine;
       const warn = (message) => env.diagnostics.push({ line, message });
+      if (segment && token.type === 'rd_cite') {
+        const from = segment.start + meta.from - segment.offset;
+        env.citationRefs.push({ type: token.type, from, to: from + meta.raw.length, line, meta });
+      }
       if (segment && token.type !== 'rd_cite') {
         const from = segment.start + meta.from - segment.offset;
         env.references.push({ type: token.type, from, to: from + meta.raw.length, line, meta });
@@ -206,6 +210,7 @@ export function parseReport(source) {
     targets: [],
     index: { fig: new Map(), tbl: new Map(), eq: new Map() },
     citations: new Map(),
+    citationRefs: [],
     diagnostics: [],
     references: [],
   };

@@ -77,6 +77,10 @@ export function completeRelative(document, caret) {
 }
 
 export function insertReference(document, target, from, to = from) {
+  if (target.kind === 'cite') {
+    const insert = `(@c:${target.id})`;
+    return { changes: [{ from, to, insert }], selection: { anchor: from + insert.length } };
+  }
   if (target.idOffset != null && from < target.idOffset && target.idOffset < to) return null;
   const edits = [];
   const insert = stableReference(target, document, edits, false);
@@ -86,15 +90,29 @@ export function insertReference(document, target, from, to = from) {
   return { changes: edits, selection: { anchor: from + shift + insert.length } };
 }
 
+export function collectReferenceTargets(document) {
+  const cites = (document.bibliography ?? []).map((entry) => ({
+    kind: 'cite',
+    id: entry.id,
+    number: String(entry.number),
+    label: `(${entry.number})`,
+    caption: entry.text,
+    line: entry.line,
+  }));
+  return [...document.targets, ...cites];
+}
+
 export function parseReferenceQuery(raw) {
-  const prefixMatch = /^(fig|tbl|eq):(.*)$/i.exec(raw);
+  const prefixMatch = /^(fig|tbl|eq|cite|c):(.*)$/i.exec(raw);
   if (prefixMatch) {
-    return { kind: prefixMatch[1].toLowerCase(), rest: prefixMatch[2].trim() };
+    const token = prefixMatch[1].toLowerCase();
+    const kind = token === 'c' ? 'cite' : token;
+    return { kind, rest: prefixMatch[2].trim() };
   }
-  const shortMatch = /^(fig|tbl|eq|f|t|e)(.*)$/i.exec(raw);
+  const shortMatch = /^(fig|tbl|eq|cite|f|t|e|c)(.*)$/i.exec(raw);
   if (shortMatch) {
     const token = shortMatch[1].toLowerCase();
-    const kind = token.startsWith('f') ? 'fig' : token.startsWith('t') ? 'tbl' : 'eq';
+    const kind = token.startsWith('f') ? 'fig' : token.startsWith('t') ? 'tbl' : token.startsWith('e') ? 'eq' : 'cite';
     return { kind, rest: shortMatch[2].trim() };
   }
   return { kind: null, rest: raw.trim() };
