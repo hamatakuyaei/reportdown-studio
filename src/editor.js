@@ -33,6 +33,7 @@ const icons = {
   alignLeft: '<path d="M4 6h16M4 12h10M4 18h14"/>',
   alignCenter: '<path d="M4 6h16M7 12h10M5 18h14"/>',
   alignRight: '<path d="M4 6h16M10 12h10M6 18h14"/>',
+  circuit: '<path d="M2 12h5l2-5 3 10 2-5h8"/><circle cx="19" cy="12" r="2"/>',
 };
 const icon = (name) => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.65" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
 
@@ -72,6 +73,7 @@ document.querySelector('#app').innerHTML = `
         <div class="editor-tabs" role="tablist" aria-label="エディタ切替">
           <button class="editor-tab" role="tab" id="etab-source" data-editor-tab="source" aria-selected="true" aria-controls="source-view">${icon('code')}<span>原稿</span></button>
           <button class="editor-tab" role="tab" id="etab-table" data-editor-tab="table" aria-selected="false" aria-controls="table-view">${icon('table')}<span>表エディタ</span></button>
+          <button class="editor-tab" role="tab" id="etab-circuit" data-editor-tab="circuit" aria-selected="false" aria-controls="circuit-view">${icon('circuit')}<span>回路図エディタ</span></button>
         </div>
         <span id="filename" class="file-label"></span>
       </div>
@@ -122,6 +124,19 @@ document.querySelector('#app').innerHTML = `
         </div>
         <div id="table-sheet-wrap" class="sheet-wrap"></div>
         <div class="sheet-hint">Enter / Tab / 矢印キーで移動（右下セルで Tab で行追加）· 行/列見出しやドラッグで選択して結合 · TSV 貼り付け対応</div>
+      </div>
+      <div id="circuit-view" class="editor-view" role="tabpanel" aria-labelledby="etab-circuit" hidden>
+        <div class="circuit-header-bar">
+          <div class="circuit-header-left">
+            <span id="circuit-filename" class="circuit-filename">未保存の回路図</span>
+            <button id="circuit-new" class="quiet" title="新しい回路図を作成">+ 新規回路</button>
+          </div>
+          <div class="circuit-header-actions">
+            <button id="circuit-save" class="primary" title=".ctkz ファイルとして保存">保存 (.ctkz)</button>
+            <button id="circuit-insert" class="quiet" title="原稿のカーソル位置に挿入">本文に挿入</button>
+          </div>
+        </div>
+        <iframe id="circuit-frame" class="circuit-frame" src="./circuit-designer.html" title="回路図エディタ"></iframe>
       </div>
     </section>
     <div class="resizer" data-resize="preview" role="separator" aria-orientation="vertical" aria-label="エディタとプレビューの幅を変更"></div>
@@ -181,12 +196,95 @@ const workspace = document.querySelector('.workspace');
 const storageKey = 'reportdown.studio.draft.v1';
 const assets = new Map();
 const assetSignatures = new Map();
+const circuitTexts = new Map();
+const circuitHandles = new Map();
+const circuitSvgCache = new Map();
 const collapsedFolders = new Set();
+let activeCircuitKey = null;
+let circuitWorkerFrame = null;
+let circuitRenderQueue = Promise.resolve();
 let currentDir = '';
 let activeDirHandle = null;
 let folderObserver = null;
 let folderSyncTimer = null;
 let syncingFolder = false;
+
+const isCircuitFile = (name) => /\.ctkz$/iu.test(name ?? '');
+const circuitPlaceholderSvg = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 160 90" width="160" height="90"><rect width="160" height="90" fill="#f7f9fc" rx="6"/><path d="M16 45h30l8-18 14 36 14-36 14 36 8-18h40" fill="none" stroke="#294fc7" stroke-width="3" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+
+function makeSvgBlobUrl(svg) {
+  return URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml;charset=utf-8' }));
+}
+
+async function waitCircuitBridge(frame) {
+  if (!frame) return null;
+  if (!frame.contentWindow?.circuitBridge) {
+    await new Promise((resolve) => {
+      const onLoad = () => {
+        frame.removeEventListener('load', onLoad);
+        resolve();
+      };
+      frame.addEventListener('load', onLoad);
+      if (frame.contentDocument?.readyState === 'complete' && frame.contentWindow?.circuitBridge) {
+        frame.removeEventListener('load', onLoad);
+        resolve();
+      }
+    });
+  }
+  const bridge = frame.contentWindow?.circuitBridge;
+  if (bridge) await bridge.whenReady();
+  return bridge ?? null;
+}
+
+function getCircuitWorkerFrame() {
+  if (circuitWorkerFrame) return circuitWorkerFrame;
+  const frame = document.createElement('iframe');
+  frame.id = 'circuit-worker-frame';
+  frame.src = './circuit-designer.html';
+  frame.title = '回路図 SVG 変換ワーカー';
+  frame.setAttribute('aria-hidden', 'true');
+  frame.tabIndex = -1;
+  frame.style.cssText = 'position:fixed;left:-9999px;top:-9999px;width:640px;height:480px;opacity:0;pointer-events:none;border:0;';
+  document.body.append(frame);
+  circuitWorkerFrame = frame;
+  return frame;
+}
+
+function renderCircuitSvg(jsonText) {
+  if (circuitSvgCache.has(jsonText)) return Promise.resolve(circuitSvgCache.get(jsonText));
+  const task = circuitRenderQueue.then(async () => {
+    if (circuitSvgCache.has(jsonText)) return circuitSvgCache.get(jsonText);
+    try {
+      const bridge = await waitCircuitBridge(getCircuitWorkerFrame());
+      if (!bridge) return circuitPlaceholderSvg;
+      bridge.loadJson(jsonText);
+      const svg = bridge.exportSvg() || circuitPlaceholderSvg;
+      circuitSvgCache.set(jsonText, svg);
+      return svg;
+    } catch {
+      return circuitPlaceholderSvg;
+    }
+  });
+  circuitRenderQueue = task.then(() => {}, () => {});
+  return task;
+}
+
+function registerCircuitAsset(key, jsonText, handle = null, precomputedSvg = null) {
+  circuitTexts.set(key, jsonText);
+  if (handle) circuitHandles.set(key, handle);
+  const initialSvg = precomputedSvg ?? circuitSvgCache.get(jsonText) ?? circuitPlaceholderSvg;
+  if (precomputedSvg) circuitSvgCache.set(jsonText, precomputedSvg);
+  if (assets.has(key)) URL.revokeObjectURL(assets.get(key));
+  assets.set(key, makeSvgBlobUrl(initialSvg));
+  if (!precomputedSvg && !circuitSvgCache.has(jsonText)) {
+    void renderCircuitSvg(jsonText).then((svg) => {
+      if (circuitTexts.get(key) !== jsonText) return;
+      if (assets.has(key)) URL.revokeObjectURL(assets.get(key));
+      assets.set(key, makeSvgBlobUrl(svg));
+      refresh(false, true);
+    });
+  }
+}
 let fileName = '';
 let initial = '';
 let githubBinding = null;
@@ -517,9 +615,21 @@ function showOutline(doc) {
 function showFigures(doc) {
   const container = byId('figures-list');
   container.replaceChildren();
+
+  const toolbar = document.createElement('div');
+  toolbar.className = 'figures-toolbar';
+  const newCircuitBtn = document.createElement('button');
+  newCircuitBtn.type = 'button';
+  newCircuitBtn.textContent = '+ 新規回路図 (.ctkz)';
+  newCircuitBtn.addEventListener('click', () => {
+    void createNewCircuitAsset();
+  });
+  toolbar.append(newCircuitBtn);
+  container.append(toolbar);
+
   if (!assets.size) {
     const empty = document.createElement('p');
-    empty.textContent = 'ヘッダーの「開く」からフォルダーを開くと、フォルダー内の画像が表示されます。';
+    empty.textContent = 'ヘッダーの「開く」からフォルダーを開くと、フォルダー内の画像や .ctkz が表示されます。';
     empty.className = 'muted outline-empty';
     container.append(empty);
     return;
@@ -572,6 +682,7 @@ function showFigures(doc) {
 
     const files = [...node.files].sort((a, b) => a.name.localeCompare(b.name, 'ja'));
     for (const file of files) {
+      const isCircuit = isCircuitFile(file.name);
       const figure = findFigureForAsset(doc, file.key);
       const captionText = figure ? [figure.label, figure.caption].filter(Boolean).join(' ') : '';
       const button = document.createElement('button');
@@ -587,10 +698,19 @@ function showFigures(doc) {
 
       const meta = document.createElement('div');
       meta.className = 'asset-meta';
+      const nameRow = document.createElement('div');
+      nameRow.className = 'asset-name-row';
       const nameEl = document.createElement('div');
       nameEl.className = 'asset-name';
       nameEl.textContent = file.name;
-      meta.append(nameEl);
+      nameRow.append(nameEl);
+      if (isCircuit) {
+        const badge = document.createElement('span');
+        badge.className = 'asset-badge';
+        badge.textContent = 'CTKZ';
+        nameRow.append(badge);
+      }
+      meta.append(nameRow);
       if (captionText) {
         const capEl = document.createElement('div');
         capEl.className = 'asset-caption';
@@ -605,7 +725,11 @@ function showFigures(doc) {
         event.dataTransfer.effectAllowed = 'copy';
       });
       button.addEventListener('click', () => {
-        openLightbox(file.url, file.key, captionText);
+        if (isCircuit) {
+          void openCircuitAsset(file.key);
+        } else {
+          openLightbox(file.url, file.key, captionText);
+        }
       });
       button.addEventListener('contextmenu', (event) => {
         event.preventDefault();
@@ -1048,13 +1172,19 @@ async function syncFolderImages() {
     const seen = new Set();
     let changed = false;
     for (const entry of entries) {
-      if (!isImageFile(null, entry.key)) continue;
+      const isCircuit = isCircuitFile(entry.key);
+      if (!isImageFile(null, entry.key) && !isCircuit) continue;
       seen.add(entry.key);
       const file = await entry.handle.getFile();
       const sig = `${file.size}:${file.lastModified}`;
       if (assetSignatures.get(entry.key) !== sig) {
-        if (assets.has(entry.key)) URL.revokeObjectURL(assets.get(entry.key));
-        assets.set(entry.key, URL.createObjectURL(file));
+        if (isCircuit) {
+          const text = await file.text();
+          registerCircuitAsset(entry.key, text, entry.handle);
+        } else {
+          if (assets.has(entry.key)) URL.revokeObjectURL(assets.get(entry.key));
+          assets.set(entry.key, URL.createObjectURL(file));
+        }
         assetSignatures.set(entry.key, sig);
         changed = true;
       }
@@ -1064,11 +1194,13 @@ async function syncFolderImages() {
         URL.revokeObjectURL(assets.get(key));
         assets.delete(key);
         assetSignatures.delete(key);
+        circuitTexts.delete(key);
+        circuitHandles.delete(key);
         changed = true;
       }
     }
     if (changed) {
-      byId('asset-status').textContent = `${assets.size} 件の画像を読み込み済み`;
+      byId('asset-status').textContent = `${assets.size} 件の素材を読み込み済み`;
       refresh(false, true);
     }
   } catch { /* Folder may have been moved or permission revoked. */ }
@@ -1106,16 +1238,26 @@ async function openFolderEntries(entries, dirHandle = null) {
   for (const url of assets.values()) URL.revokeObjectURL(url);
   assets.clear();
   assetSignatures.clear();
+  circuitTexts.clear();
+  circuitHandles.clear();
+  activeCircuitKey = null;
+  updateCircuitHeader();
   collapsedFolders.clear();
 
   for (const entry of entries) {
-    const file = entry.file ?? (isImageFile(null, entry.key) ? await entry.handle.getFile() : null);
-    if (file && isImageFile(file, entry.key)) {
+    const isCircuit = isCircuitFile(entry.key);
+    const file = entry.file ?? (isImageFile(null, entry.key) || isCircuit ? await entry.handle.getFile() : null);
+    if (!file) continue;
+    if (isCircuit) {
+      const text = await file.text();
+      registerCircuitAsset(entry.key, text, entry.handle ?? null);
+      assetSignatures.set(entry.key, `${file.size}:${file.lastModified}`);
+    } else if (isImageFile(file, entry.key)) {
       assets.set(entry.key, URL.createObjectURL(file));
       assetSignatures.set(entry.key, `${file.size}:${file.lastModified}`);
     }
   }
-  byId('asset-status').textContent = `${assets.size} 件の画像を読み込み済み`;
+  byId('asset-status').textContent = `${assets.size} 件の素材を読み込み済み`;
   startFolderWatch(dirHandle);
 
   const rdEntries = entries.filter((entry) => /\.rd$/iu.test(entry.key)).sort((a, b) => a.key.localeCompare(b.key, 'ja'));
@@ -1954,12 +2096,119 @@ function resetCellSelection(r = 0, c = 0) {
   selEndC = c;
 }
 
+function updateCircuitHeader() {
+  const label = byId('circuit-filename');
+  if (label) label.textContent = activeCircuitKey || '未保存の回路図';
+}
+
+function uniqueCircuitName() {
+  let index = 1;
+  let candidate = `${currentDir}circuit-${index}.ctkz`;
+  while (assets.has(candidate) || circuitTexts.has(candidate)) {
+    index += 1;
+    candidate = `${currentDir}circuit-${index}.ctkz`;
+  }
+  return candidate;
+}
+
+async function ensureCircuitEditorBridge() {
+  const bridge = await waitCircuitBridge(byId('circuit-frame'));
+  if (bridge && !bridge.onSaveRequest) {
+    bridge.onSaveRequest = () => void saveCurrentCircuit();
+  }
+  return bridge;
+}
+
+async function openCircuitAsset(key) {
+  switchEditorTab('circuit');
+  const bridge = await ensureCircuitEditorBridge();
+  if (!bridge) return;
+  const text = circuitTexts.get(key) ?? '';
+  bridge.loadJson(text);
+  activeCircuitKey = key;
+  updateCircuitHeader();
+  byId('save-status').textContent = `${key} を回路図エディタで開きました`;
+}
+
+async function createNewCircuitAsset() {
+  switchEditorTab('circuit');
+  const bridge = await ensureCircuitEditorBridge();
+  if (!bridge) return;
+  bridge.newCircuit();
+  activeCircuitKey = uniqueCircuitName();
+  const emptyJson = bridge.getJson();
+  const emptySvg = bridge.exportSvg();
+  await saveCircuitData(activeCircuitKey, emptyJson, emptySvg);
+  updateCircuitHeader();
+  byId('save-status').textContent = `${activeCircuitKey} を新規作成しました`;
+}
+
+async function saveCircuitData(key, jsonText, svgText) {
+  let handle = circuitHandles.get(key) ?? null;
+  if (activeDirHandle && !handle) {
+    try {
+      const targetDir = await resolveCurrentDirHandle();
+      const baseName = key.split('/').at(-1);
+      handle = await targetDir.getFileHandle(baseName, { create: true });
+    } catch {
+      handle = null;
+    }
+  }
+  if (handle) {
+    try {
+      const saved = await writeLocalFile(handle, jsonText);
+      const file = await handle.getFile();
+      assetSignatures.set(key, `${file.size}:${file.lastModified}`);
+      handle = saved.handle;
+    } catch {
+      /* Fall back to in-memory circuit asset when folder is read-only. */
+    }
+  }
+  registerCircuitAsset(key, jsonText, handle, svgText);
+  byId('asset-status').textContent = `${assets.size} 件の素材を読み込み済み`;
+  refresh(false, true);
+}
+
+async function saveCurrentCircuit() {
+  const bridge = await ensureCircuitEditorBridge();
+  if (!bridge) return null;
+  if (!activeCircuitKey) activeCircuitKey = uniqueCircuitName();
+  const jsonText = bridge.getJson();
+  const svgText = bridge.exportSvg();
+  await saveCircuitData(activeCircuitKey, jsonText, svgText);
+  updateCircuitHeader();
+  byId('save-status').textContent = `${activeCircuitKey} を保存しました`;
+  return activeCircuitKey;
+}
+
+async function insertCurrentCircuit() {
+  const key = await saveCurrentCircuit();
+  if (!key) return;
+  switchEditorTab('source');
+  const doc = parseReport(view.state.doc.toString());
+  const existing = findFigureForAsset(doc, key);
+  const pos = view.state.selection.main.head;
+  if (existing) {
+    const edit = insertReference(doc, existing, pos, pos);
+    if (edit) {
+      view.dispatch(edit);
+      view.focus();
+      return;
+    }
+  }
+  insertBlock(figureMarkdownForAsset(key), { from: pos, to: pos });
+}
+
 function switchEditorTab(mode) {
+  const isSource = mode === 'source';
   const isTable = mode === 'table';
-  byId('etab-source').setAttribute('aria-selected', String(!isTable));
+  const isCircuit = mode === 'circuit';
+  byId('etab-source').setAttribute('aria-selected', String(isSource));
   byId('etab-table').setAttribute('aria-selected', String(isTable));
-  byId('source-view').hidden = isTable;
+  byId('etab-circuit').setAttribute('aria-selected', String(isCircuit));
+  byId('source-view').hidden = !isSource;
   byId('table-view').hidden = !isTable;
+  byId('circuit-view').hidden = !isCircuit;
   if (isTable) {
     const cursorLine = view.state.doc.lineAt(view.state.selection.main.head).number - 1;
     const tables = getTableTokens();
@@ -1977,10 +2226,23 @@ function switchEditorTab(mode) {
     resetCellSelection(0, 0);
     refreshTableList();
     renderTableEditor();
+  } else if (isCircuit) {
+    updateCircuitHeader();
+    void ensureCircuitEditorBridge();
   } else {
     view.focus();
   }
 }
+
+byId('circuit-new').addEventListener('click', () => {
+  void createNewCircuitAsset();
+});
+byId('circuit-save').addEventListener('click', () => {
+  void saveCurrentCircuit();
+});
+byId('circuit-insert').addEventListener('click', () => {
+  void insertCurrentCircuit();
+});
 
 document.querySelector('.editor-tabs').addEventListener('click', (event) => {
   const tab = event.target.closest('[data-editor-tab]');
