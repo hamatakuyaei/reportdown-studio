@@ -2,6 +2,9 @@ import { basicSetup, EditorView } from 'codemirror';
 import { ChangeSet, EditorState, Prec, StateEffect, StateField, Transaction } from '@codemirror/state';
 import { Decoration, WidgetType, keymap } from '@codemirror/view';
 import { markdown } from '@codemirror/lang-markdown';
+import jspreadsheet from 'jspreadsheet-ce';
+import 'jsuites/dist/jsuites.css';
+import 'jspreadsheet-ce/dist/jspreadsheet.css';
 import 'katex/dist/katex.min.css';
 import './studio.css';
 import './paper.css';
@@ -123,7 +126,7 @@ document.querySelector('#app').innerHTML = `
           </div>
         </div>
         <div id="table-sheet-wrap" class="sheet-wrap"></div>
-        <div class="sheet-hint">Enter / Tab / 矢印キーで移動（右下セルで Tab で行追加）· 行/列見出しやドラッグで選択して結合 · TSV 貼り付け対応</div>
+        <div class="sheet-hint">ダブルクリックや直接入力で編集 · ドラッグや Shift+クリックで範囲選択 · 右クリックメニュー / Ctrl+C・V（TSV/表貼り付け）・Z（元に戻す）対応</div>
       </div>
       <div id="circuit-view" class="editor-view" role="tabpanel" aria-labelledby="etab-circuit" hidden>
         <div class="circuit-header-bar">
@@ -1679,8 +1682,11 @@ let selStartR = 0;
 let selStartC = 0;
 let selEndR = 0;
 let selEndC = 0;
-let isSelectingCells = false;
 let tableEditLock = false;
+let activeSpreadsheetEl = null;
+let activeWorksheet = null;
+let suppressJssSync = false;
+let tableColumnAlignment = [];
 
 function getTableTokens(doc = model) {
   return doc.tokens.filter((token) => token.type === 'rd_table' && Array.isArray(token.map));
@@ -1855,9 +1861,92 @@ function hasMergedInBounds(grid, bounds) {
   return false;
 }
 
-function focusSheetCell(row, col) {
-  const input = byId('table-sheet-wrap').querySelector(`.sheet-cell-input[data-row="${row}"][data-col="${col}"]`);
-  if (input) input.focus();
+function cellName(col, row) {
+  return `${colLabel(col)}${row + 1}`;
+}
+
+function parseCellName(name) {
+  const match = /^([A-Z]+)(\d+)$/i.exec(String(name ?? '').trim());
+  if (!match) return null;
+  let col = 0;
+  for (const ch of match[1].toUpperCase()) {
+    col = col * 26 + (ch.charCodeAt(0) - 64);
+  }
+  return { r: Math.max(0, Number(match[2]) - 1), c: Math.max(0, col - 1) };
+}
+
+function destroyTableSheet() {
+  if (activeSpreadsheetEl) {
+    try {
+      jspreadsheet.destroy(activeSpreadsheetEl);
+    } catch {
+      /* Ignore cleanup errors. */
+    }
+  }
+  activeSpreadsheetEl = null;
+  activeWorksheet = null;
+}
+
+function refreshJssHeaders(ws) {
+  if (!ws) return;
+  const cols = ws.getData(false)?.[0]?.length ?? 0;
+  for (let c = 0; c < cols; c++) {
+    try {
+      ws.setHeader(c, colLabel(c));
+    } catch {
+      /* Ignore out-of-range header updates. */
+    }
+  }
+}
+
+function readGridFromWorksheet(ws) {
+  const raw = ws.getData(false) || [['']];
+  const rows = Math.max(1, raw.length);
+  const cols = Math.max(1, ...raw.map((row) => row.length));
+  const grid = Array.from({ length: rows }, (_, r) => (
+    Array.from({ length: cols }, (_, c) => ({
+      anchor: true,
+      r,
+      c,
+      text: String(raw[r]?.[c] ?? ''),
+      rowspan: 1,
+      colspan: 1,
+    }))
+  ));
+
+  const merges = ws.getMerge() || {};
+  for (const [name, span] of Object.entries(merges)) {
+    const pos = parseCellName(name);
+    if (!pos || pos.r >= rows || pos.c >= cols) continue;
+    const [colspanRaw, rowspanRaw] = Array.isArray(span) ? span : [1, 1];
+    const rowspan = Math.max(1, Math.min(Number(rowspanRaw) || 1, rows - pos.r));
+    const colspan = Math.max(1, Math.min(Number(colspanRaw) || 1, cols - pos.c));
+    if (rowspan === 1 && colspan === 1) continue;
+    grid[pos.r][pos.c] = {
+      anchor: true,
+      r: pos.r,
+      c: pos.c,
+      text: String(raw[pos.r]?.[pos.c] ?? ''),
+      rowspan,
+      colspan,
+    };
+    for (let rr = pos.r; rr < pos.r + rowspan; rr++) {
+      for (let cc = pos.c; cc < pos.c + colspan; cc++) {
+        if (rr === pos.r && cc === pos.c) continue;
+        grid[rr][cc] = { anchor: false, anchorR: pos.r, anchorC: pos.c };
+      }
+    }
+  }
+  return grid;
+}
+
+function focusSheetCell(row = activeRow, col = activeCol) {
+  if (!activeWorksheet) return;
+  try {
+    activeWorksheet.updateSelectionFromCoords(col, row, col, row);
+  } catch {
+    /* Ignore selection errors when coordinates are out of bounds. */
+  }
 }
 
 function updateAlignButtons(format, alignmentValue) {
@@ -1868,40 +1957,50 @@ function updateAlignButtons(format, alignmentValue) {
   }
 }
 
-function updateSelectionHighlight() {
-  const wrap = byId('table-sheet-wrap');
+function updateSelectionHighlight(gridOverride = null, dataOverride = null) {
   const badge = byId('table-selection-badge');
-  const tables = getTableTokens();
-  const token = tables[selectedTableIndex];
-  for (const el of wrap.querySelectorAll('.is-active, .is-selected')) {
-    el.classList.remove('is-active', 'is-selected');
-  }
-  wrap.querySelector(`.sheet-col-head[data-col="${activeCol}"]`)?.classList.add('is-active');
-  wrap.querySelector(`.sheet-row-head[data-row="${activeRow}"]`)?.classList.add('is-active');
-  wrap.querySelector(`td[data-row="${activeRow}"][data-col="${activeCol}"]`)?.classList.add('is-active');
+  const token = getTableTokens()[selectedTableIndex];
   if (!token) {
     badge.textContent = '-';
+    updateAlignButtons('', '');
     return;
   }
 
-  const data = cloneTableData(token);
-  const bounds = getSelectionBounds(data.grid);
+  const data = dataOverride || cloneTableData(token);
+  const grid = gridOverride || (activeWorksheet ? readGridFromWorksheet(activeWorksheet) : data.grid);
+  const rows = grid.length;
+  const cols = grid[0].length;
+  const bounds = getSelectionBounds(grid);
   const isRange = bounds.maxR > bounds.minR || bounds.maxC > bounds.minC;
   badge.textContent = isRange
     ? `${colLabel(bounds.minC)}${bounds.minR + 1}:${colLabel(bounds.maxC)}${bounds.maxR + 1}`
     : `${colLabel(activeCol)}${activeRow + 1}`;
-  if (isRange) {
-    for (const td of wrap.querySelectorAll('td[data-row][data-col]')) {
-      const r = Number(td.dataset.row);
-      const c = Number(td.dataset.col);
-      if (r >= bounds.minR && r <= bounds.maxR && c >= bounds.minC && c <= bounds.maxC) {
-        td.classList.add('is-selected');
-      }
-    }
-  }
-  byId('table-merge').disabled = !canMergeBounds(data.grid, bounds);
-  byId('table-unmerge').disabled = !hasMergedInBounds(data.grid, bounds);
-  updateAlignButtons(data.format, data.alignment[activeCol]);
+  byId('table-merge').disabled = !canMergeBounds(grid, bounds);
+  byId('table-unmerge').disabled = !hasMergedInBounds(grid, bounds);
+  const minRows = data.format === 'pipe' && !data.caption.trim() && !data.id ? 2 : 1;
+  byId('table-del-row').disabled = rows <= minRows;
+  byId('table-del-col').disabled = cols <= 1;
+  updateAlignButtons(data.format, tableColumnAlignment[activeCol] ?? data.alignment[activeCol]);
+}
+
+function syncSpreadsheetToDoc() {
+  if (suppressJssSync || !activeWorksheet) return;
+  const token = getTableTokens()[selectedTableIndex];
+  if (!token) return;
+  const current = cloneTableData(token);
+  const grid = readGridFromWorksheet(activeWorksheet);
+  const cols = grid[0].length;
+  const alignment = Array.from({ length: cols }, (_, c) => tableColumnAlignment[c] ?? current.alignment[c] ?? null);
+  tableColumnAlignment = alignment;
+  const nextData = {
+    format: byId('table-format-select').value || current.format,
+    caption: byId('table-caption-input').value,
+    id: current.id,
+    alignment,
+    grid,
+  };
+  applyTableEdit(token, nextData, false);
+  updateSelectionHighlight(grid, nextData);
 }
 
 function renderTableEditor(doc = model) {
@@ -1920,6 +2019,8 @@ function renderTableEditor(doc = model) {
   formatSelect.disabled = !hasTable;
 
   if (!hasTable) {
+    destroyTableSheet();
+    tableColumnAlignment = [];
     captionInput.value = '';
     byId('table-selection-badge').textContent = '-';
     updateAlignButtons('', '');
@@ -1938,6 +2039,8 @@ function renderTableEditor(doc = model) {
   const { grid } = data;
   const rows = grid.length;
   const cols = grid[0].length;
+  tableColumnAlignment = [...data.alignment];
+
   const clamped = getCellAnchor(grid, Math.max(0, Math.min(activeRow, rows - 1)), Math.max(0, Math.min(activeCol, cols - 1)));
   activeRow = clamped.r;
   activeCol = clamped.c;
@@ -1948,273 +2051,117 @@ function renderTableEditor(doc = model) {
 
   captionInput.value = data.caption;
   formatSelect.value = data.format;
-  updateAlignButtons(data.format, data.alignment[activeCol]);
-  const minRows = data.format === 'pipe' && !data.caption.trim() && !data.id ? 2 : 1;
-  byId('table-del-row').disabled = rows <= minRows;
-  byId('table-del-col').disabled = cols <= 1;
 
-  const tableEl = document.createElement('table');
-  tableEl.className = 'sheet-table';
-
-  const thead = document.createElement('thead');
-  const headRow = document.createElement('tr');
-  const corner = document.createElement('th');
-  corner.className = 'sheet-corner';
-  corner.title = '表全体を選択';
-  corner.addEventListener('click', () => {
-    activeRow = 0;
-    activeCol = 0;
-    selStartR = 0;
-    selStartC = 0;
-    selEndR = rows - 1;
-    selEndC = cols - 1;
-    updateSelectionHighlight();
-  });
-  headRow.append(corner);
-  for (let c = 0; c < cols; c++) {
-    const th = document.createElement('th');
-    th.className = 'sheet-col-head';
-    th.dataset.col = String(c);
-    th.textContent = colLabel(c);
-    th.title = `${colLabel(c)}列を選択`;
-    th.addEventListener('click', (event) => {
-      if (event.shiftKey) {
-        selStartR = 0;
-        selEndR = rows - 1;
-        selEndC = c;
-      } else {
-        activeRow = 0;
-        activeCol = c;
-        selStartR = 0;
-        selStartC = c;
-        selEndR = rows - 1;
-        selEndC = c;
-      }
-      updateSelectionHighlight();
-    });
-    headRow.append(th);
-  }
-  thead.append(headRow);
-  tableEl.append(thead);
-
-  const tbody = document.createElement('tbody');
+  const mergeCells = {};
   for (let r = 0; r < rows; r++) {
-    const tr = document.createElement('tr');
-    if (r === 0) tr.className = 'sheet-header-row';
-    const rowHead = document.createElement('th');
-    rowHead.className = 'sheet-row-head';
-    rowHead.dataset.row = String(r);
-    rowHead.textContent = String(r + 1);
-    rowHead.title = `${r + 1}行目を選択`;
-    rowHead.addEventListener('click', (event) => {
-      if (event.shiftKey) {
-        selStartC = 0;
-        selEndC = cols - 1;
-        selEndR = r;
-      } else {
-        activeRow = r;
-        activeCol = 0;
-        selStartR = r;
-        selStartC = 0;
-        selEndR = r;
-        selEndC = cols - 1;
-      }
-      updateSelectionHighlight();
-    });
-    tr.append(rowHead);
-
     for (let c = 0; c < cols; c++) {
       const cell = grid[r][c];
-      if (!cell.anchor) continue;
-      const td = document.createElement('td');
-      td.dataset.row = String(r);
-      td.dataset.col = String(c);
-      if (cell.rowspan > 1) td.rowSpan = cell.rowspan;
-      if (cell.colspan > 1) td.colSpan = cell.colspan;
-
-      const input = document.createElement('input');
-      input.type = 'text';
-      input.className = 'sheet-cell-input';
-      input.value = cell.text;
-      input.dataset.row = String(r);
-      input.dataset.col = String(c);
-      input.setAttribute('aria-label', `${colLabel(c)}${r + 1}`);
-      if (data.alignment[c]) input.style.textAlign = data.alignment[c];
-
-      input.addEventListener('pointerdown', (event) => {
-        if (event.button !== 0) return;
-        if (event.shiftKey) {
-          event.preventDefault();
-          selEndR = r;
-          selEndC = c;
-          activeRow = r;
-          activeCol = c;
-          updateSelectionHighlight();
-          return;
-        }
-        isSelectingCells = true;
-        selStartR = r;
-        selStartC = c;
-        selEndR = r;
-        selEndC = c;
-        activeRow = r;
-        activeCol = c;
-        updateSelectionHighlight();
-      });
-
-      input.addEventListener('pointerenter', () => {
-        if (!isSelectingCells) return;
-        if (selEndR !== r || selEndC !== c) {
-          tableEl.classList.add('is-selecting');
-          selEndR = r;
-          selEndC = c;
-          updateSelectionHighlight();
-        }
-      });
-
-      input.addEventListener('focus', () => {
-        if (!isSelectingCells) {
-          activeRow = r;
-          activeCol = c;
-          if (!(selStartR !== selEndR || selStartC !== selEndC)) {
-            selStartR = r;
-            selStartC = c;
-            selEndR = r;
-            selEndC = c;
-          }
-          updateSelectionHighlight();
-        }
-      });
-
-      input.addEventListener('input', () => {
-        const latest = getTableTokens()[selectedTableIndex];
-        if (!latest) return;
-        const nextData = cloneTableData(latest);
-        nextData.grid[r][c].text = input.value;
-        applyTableEdit(latest, nextData, false);
-      });
-
-      input.addEventListener('keydown', (event) => {
-        if (event.isComposing) return;
-        const latest = getTableTokens()[selectedTableIndex];
-        const curGrid = latest ? cloneTableData(latest).grid : grid;
-        const curRows = curGrid.length;
-        const curCols = curGrid[0].length;
-        const curCell = curGrid[r]?.[c] ?? cell;
-        let nextAnchor = null;
-
-        if (event.key === 'Enter') {
-          event.preventDefault();
-          const targetR = event.shiftKey ? Math.max(0, r - 1) : Math.min(curRows - 1, r + curCell.rowspan);
-          nextAnchor = getCellAnchor(curGrid, targetR, c);
-        } else if (event.key === 'Tab') {
-          event.preventDefault();
-          if (event.shiftKey) {
-            for (let rr = r; rr >= 0; rr--) {
-              const startC = rr === r ? c - 1 : curCols - 1;
-              for (let cc = startC; cc >= 0; cc--) {
-                if (curGrid[rr][cc].anchor) { nextAnchor = { r: rr, c: cc }; break; }
-              }
-              if (nextAnchor) break;
-            }
-          } else {
-            for (let rr = r; rr < curRows; rr++) {
-              const startC = rr === r ? c + curCell.colspan : 0;
-              for (let cc = startC; cc < curCols; cc++) {
-                if (curGrid[rr][cc].anchor) { nextAnchor = { r: rr, c: cc }; break; }
-              }
-              if (nextAnchor) break;
-            }
-            if (!nextAnchor && latest) {
-              const nextData = cloneTableData(latest);
-              const newRowIndex = nextData.grid.length;
-              nextData.grid.push(Array.from({ length: curCols }, (_, cc) => ({
-                anchor: true, r: newRowIndex, c: cc, text: '', rowspan: 1, colspan: 1,
-              })));
-              activeRow = newRowIndex;
-              activeCol = 0;
-              selStartR = activeRow;
-              selStartC = activeCol;
-              selEndR = activeRow;
-              selEndC = activeCol;
-              applyTableEdit(latest, nextData, true);
-              focusSheetCell(activeRow, activeCol);
-              return;
-            }
-          }
-        } else if (event.key === 'ArrowUp') {
-          event.preventDefault();
-          if (r > 0) nextAnchor = getCellAnchor(curGrid, r - 1, c);
-        } else if (event.key === 'ArrowDown') {
-          event.preventDefault();
-          if (r + curCell.rowspan < curRows) nextAnchor = getCellAnchor(curGrid, r + curCell.rowspan, c);
-        } else if (event.key === 'ArrowLeft' && input.selectionStart === 0 && input.selectionEnd === 0) {
-          event.preventDefault();
-          if (c > 0) nextAnchor = getCellAnchor(curGrid, r, c - 1);
-        } else if (event.key === 'ArrowRight' && input.selectionStart === input.value.length && input.selectionEnd === input.value.length) {
-          event.preventDefault();
-          if (c + curCell.colspan < curCols) nextAnchor = getCellAnchor(curGrid, r, c + curCell.colspan);
-        } else {
-          return;
-        }
-
-        if (nextAnchor && (nextAnchor.r !== r || nextAnchor.c !== c)) {
-          selStartR = nextAnchor.r;
-          selStartC = nextAnchor.c;
-          selEndR = nextAnchor.r;
-          selEndC = nextAnchor.c;
-          focusSheetCell(nextAnchor.r, nextAnchor.c);
-        }
-      });
-
-      input.addEventListener('paste', (event) => {
-        const text = event.clipboardData?.getData('text/plain');
-        if (!text || (!text.includes('\t') && !text.includes('\n'))) return;
-        event.preventDefault();
-        const latest = getTableTokens()[selectedTableIndex];
-        if (!latest) return;
-        const nextData = cloneTableData(latest);
-        const pastedRows = text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n').map((line) => line.split('\t'));
-        const neededRows = Math.max(nextData.grid.length, r + pastedRows.length);
-        const neededCols = Math.max(nextData.grid[0].length, c + Math.max(...pastedRows.map((p) => p.length)));
-        while (nextData.grid.length < neededRows) {
-          const nr = nextData.grid.length;
-          nextData.grid.push(Array.from({ length: neededCols }, (_, cc) => ({
-            anchor: true, r: nr, c: cc, text: '', rowspan: 1, colspan: 1,
-          })));
-        }
-        for (let rr = 0; rr < nextData.grid.length; rr++) {
-          while (nextData.grid[rr].length < neededCols) {
-            const cc = nextData.grid[rr].length;
-            nextData.grid[rr].push({ anchor: true, r: rr, c: cc, text: '', rowspan: 1, colspan: 1 });
-          }
-        }
-        while (nextData.alignment.length < neededCols) nextData.alignment.push(null);
-        for (let pr = 0; pr < pastedRows.length; pr++) {
-          for (let pc = 0; pc < pastedRows[pr].length; pc++) {
-            const anchor = getCellAnchor(nextData.grid, r + pr, c + pc);
-            nextData.grid[anchor.r][anchor.c].text = pastedRows[pr][pc];
-          }
-        }
-        applyTableEdit(latest, nextData, true);
-        focusSheetCell(r, c);
-      });
-
-      td.append(input);
-      tr.append(td);
+      if (cell.anchor && (cell.rowspan > 1 || cell.colspan > 1)) {
+        mergeCells[cellName(c, r)] = [cell.colspan, cell.rowspan];
+      }
     }
-    tbody.append(tr);
   }
-  tableEl.append(tbody);
-  wrap.replaceChildren(tableEl);
-  updateSelectionHighlight();
-}
 
-window.addEventListener('pointerup', () => {
-  if (!isSelectingCells) return;
-  isSelectingCells = false;
-  byId('table-sheet-wrap').querySelector('.sheet-table')?.classList.remove('is-selecting');
-});
+  destroyTableSheet();
+  const host = document.createElement('div');
+  host.className = 'jss-host';
+  wrap.replaceChildren(host);
+
+  suppressJssSync = true;
+  try {
+    const worksheets = jspreadsheet(host, {
+      worksheets: [{
+        data: grid.map((row) => row.map((cell) => (cell.anchor ? cell.text : ''))),
+        columns: Array.from({ length: cols }, (_, c) => ({
+          type: 'text',
+          title: colLabel(c),
+          width: 128,
+          align: data.alignment[c] || 'left',
+          wordWrap: true,
+        })),
+        mergeCells,
+        minDimensions: [1, 1],
+        allowInsertRow: true,
+        allowManualInsertRow: true,
+        allowInsertColumn: true,
+        allowManualInsertColumn: true,
+        allowDeleteRow: true,
+        allowDeleteColumn: true,
+        allowRenameColumn: false,
+        columnSorting: false,
+        columnResize: true,
+        rowResize: true,
+        tableOverflow: false,
+      }],
+      onafterchanges: () => syncSpreadsheetToDoc(),
+      onpaste: () => syncSpreadsheetToDoc(),
+      onmerge: (ws, cellNameStr) => {
+        if (suppressJssSync) return;
+        const nextGrid = readGridFromWorksheet(ws);
+        const hasEmptyAnchorRow = nextGrid.some((row) => row.every((cell) => !cell.anchor));
+        if (hasEmptyAnchorRow) {
+          suppressJssSync = true;
+          try {
+            if (cellNameStr) ws.removeMerge(cellNameStr);
+          } finally {
+            suppressJssSync = false;
+          }
+          byId('save-status').textContent = '行全体の縦結合はできません';
+          updateSelectionHighlight();
+          return;
+        }
+        syncSpreadsheetToDoc();
+      },
+      onundo: () => syncSpreadsheetToDoc(),
+      onredo: () => syncSpreadsheetToDoc(),
+      onbeforedeleterow: (ws, rowNumber, numOfRows) => {
+        const latest = getTableTokens()[selectedTableIndex];
+        const latestData = latest ? cloneTableData(latest) : data;
+        const minRows = latestData.format === 'pipe' && !latestData.caption.trim() && !latestData.id ? 2 : 1;
+        const curRows = ws.getData(false)?.length ?? rows;
+        if (curRows - (numOfRows || 1) < minRows) return false;
+      },
+      onbeforedeletecolumn: (ws, colNumber, numOfCols) => {
+        const curCols = ws.getData(false)?.[0]?.length ?? cols;
+        if (curCols - (numOfCols || 1) < 1) return false;
+      },
+      oninsertrow: () => syncSpreadsheetToDoc(),
+      ondeleterow: () => syncSpreadsheetToDoc(),
+      oninsertcolumn: (_ws, colIndex, numCols) => {
+        const idx = typeof colIndex === 'number' ? colIndex : 0;
+        const count = typeof numCols === 'number' ? numCols : 1;
+        tableColumnAlignment.splice(idx, 0, ...Array(count).fill(null));
+        refreshJssHeaders(activeWorksheet);
+        syncSpreadsheetToDoc();
+      },
+      ondeletecolumn: (_ws, colIndex, numCols) => {
+        const idx = typeof colIndex === 'number' ? colIndex : 0;
+        const count = typeof numCols === 'number' ? numCols : 1;
+        tableColumnAlignment.splice(idx, count);
+        refreshJssHeaders(activeWorksheet);
+        syncSpreadsheetToDoc();
+      },
+      onselection: (_ws, x1, y1, x2, y2) => {
+        selStartC = Math.min(x1, x2);
+        selStartR = Math.min(y1, y2);
+        selEndC = Math.max(x1, x2);
+        selEndR = Math.max(y1, y2);
+        activeCol = selStartC;
+        activeRow = selStartR;
+        updateSelectionHighlight();
+      },
+    });
+    activeSpreadsheetEl = host;
+    activeWorksheet = worksheets?.[0] ?? null;
+    if (activeWorksheet) {
+      activeWorksheet.updateSelectionFromCoords(selStartC, selStartR, selEndC, selEndR);
+    }
+  } finally {
+    suppressJssSync = false;
+  }
+
+  updateSelectionHighlight(grid, data);
+}
 
 function refreshTableList(doc = model) {
   const tables = getTableTokens(doc);
@@ -2422,140 +2369,182 @@ byId('table-new').addEventListener('click', () => {
 });
 
 byId('table-add-row').addEventListener('click', () => {
-  const token = getTableTokens()[selectedTableIndex];
-  if (!token) return;
-  const data = cloneTableData(token);
-  const cols = data.grid[0].length;
-  const anchorCell = data.grid[activeRow]?.[activeCol];
-  const insertAt = Math.min(data.grid.length, activeRow + (anchorCell?.rowspan ?? 1));
-  data.grid.splice(insertAt, 0, Array.from({ length: cols }, (_, c) => ({
-    anchor: true, r: insertAt, c, text: '', rowspan: 1, colspan: 1,
-  })));
+  if (!activeWorksheet) return;
+  const grid = readGridFromWorksheet(activeWorksheet);
+  const anchor = getCellAnchor(grid, activeRow, activeCol);
+  const anchorCell = grid[anchor.r]?.[anchor.c];
+  const insertAt = Math.min(grid.length, anchor.r + (anchorCell?.rowspan ?? 1));
+  activeWorksheet.insertRow(1, insertAt - 1, false);
   resetCellSelection(insertAt, activeCol);
-  applyTableEdit(token, data, true);
   focusSheetCell(activeRow, activeCol);
 });
 
 byId('table-del-row').addEventListener('click', () => {
+  if (!activeWorksheet) return;
   const token = getTableTokens()[selectedTableIndex];
   if (!token) return;
   const data = cloneTableData(token);
+  const grid = readGridFromWorksheet(activeWorksheet);
   const minRows = data.format === 'pipe' && !data.caption.trim() && !data.id ? 2 : 1;
-  if (data.grid.length <= minRows) return;
-  const cols = data.grid[0].length;
-  for (let c = 0; c < cols; c++) {
-    const cell = data.grid[activeRow][c];
-    if (cell.anchor && cell.rowspan > 1 && activeRow + 1 < data.grid.length) {
-      data.grid[activeRow + 1][c] = {
-        anchor: true, r: activeRow + 1, c, text: cell.text, rowspan: cell.rowspan - 1, colspan: cell.colspan,
-      };
-    } else if (!cell.anchor && cell.anchorC === c) {
-      data.grid[cell.anchorR][c].rowspan = Math.max(1, data.grid[cell.anchorR][c].rowspan - 1);
+  if (grid.length <= minRows) return;
+  const delAt = Math.max(0, Math.min(activeRow, grid.length - 1));
+
+  const merges = [];
+  for (let r = 0; r < grid.length; r++) {
+    for (let c = 0; c < grid[r].length; c++) {
+      const cell = grid[r][c];
+      if (cell.anchor && (cell.rowspan > 1 || cell.colspan > 1)) {
+        merges.push({ r, c, rowspan: cell.rowspan, colspan: cell.colspan, text: cell.text });
+      }
     }
   }
-  data.grid.splice(activeRow, 1);
-  const nextR = Math.max(0, Math.min(activeRow, data.grid.length - 1));
-  const clamped = getCellAnchor(data.grid, nextR, activeCol);
+
+  suppressJssSync = true;
+  try {
+    for (const m of merges) {
+      activeWorksheet.removeMerge(cellName(m.c, m.r));
+    }
+    const nextMerges = [];
+    for (const m of merges) {
+      if (m.r === delAt && m.rowspan > 1) {
+        activeWorksheet.setValueFromCoords(m.c, delAt + 1, m.text);
+        nextMerges.push({ r: delAt, c: m.c, rowspan: m.rowspan - 1, colspan: m.colspan });
+      } else if (m.r < delAt && m.r + m.rowspan - 1 >= delAt) {
+        nextMerges.push({ r: m.r, c: m.c, rowspan: m.rowspan - 1, colspan: m.colspan });
+      } else if (m.r > delAt) {
+        nextMerges.push({ r: m.r - 1, c: m.c, rowspan: m.rowspan, colspan: m.colspan });
+      } else if (m.r !== delAt) {
+        nextMerges.push({ r: m.r, c: m.c, rowspan: m.rowspan, colspan: m.colspan });
+      }
+    }
+    activeWorksheet.deleteRow(delAt, 1);
+    for (const m of nextMerges) {
+      if (m.rowspan > 1 || m.colspan > 1) {
+        activeWorksheet.setMerge(cellName(m.c, m.r), m.colspan, m.rowspan);
+      }
+    }
+  } finally {
+    suppressJssSync = false;
+  }
+
+  syncSpreadsheetToDoc();
+  const nextGrid = readGridFromWorksheet(activeWorksheet);
+  const nextR = Math.max(0, Math.min(delAt, nextGrid.length - 1));
+  const clamped = getCellAnchor(nextGrid, nextR, Math.min(activeCol, nextGrid[0].length - 1));
   resetCellSelection(clamped.r, clamped.c);
-  applyTableEdit(token, data, true);
   focusSheetCell(activeRow, activeCol);
 });
 
 byId('table-add-col').addEventListener('click', () => {
-  const token = getTableTokens()[selectedTableIndex];
-  if (!token) return;
-  const data = cloneTableData(token);
-  const anchorCell = data.grid[activeRow]?.[activeCol];
-  const insertAt = Math.min(data.grid[0].length, activeCol + (anchorCell?.colspan ?? 1));
-  for (let r = 0; r < data.grid.length; r++) {
-    data.grid[r].splice(insertAt, 0, { anchor: true, r, c: insertAt, text: '', rowspan: 1, colspan: 1 });
-  }
-  data.alignment.splice(insertAt, 0, null);
+  if (!activeWorksheet) return;
+  const grid = readGridFromWorksheet(activeWorksheet);
+  const anchor = getCellAnchor(grid, activeRow, activeCol);
+  const anchorCell = grid[anchor.r]?.[anchor.c];
+  const insertAt = Math.min(grid[0].length, anchor.c + (anchorCell?.colspan ?? 1));
+  activeWorksheet.insertColumn(1, insertAt - 1, false, { type: 'text', width: 128, align: 'left', wordWrap: true });
   resetCellSelection(activeRow, insertAt);
-  applyTableEdit(token, data, true);
   focusSheetCell(activeRow, activeCol);
 });
 
 byId('table-del-col').addEventListener('click', () => {
-  const token = getTableTokens()[selectedTableIndex];
-  if (!token) return;
-  const data = cloneTableData(token);
-  if (data.grid[0].length <= 1) return;
-  for (let r = 0; r < data.grid.length; r++) {
-    const cell = data.grid[r][activeCol];
-    if (cell.anchor && cell.colspan > 1 && activeCol + 1 < data.grid[0].length) {
-      data.grid[r][activeCol + 1] = {
-        anchor: true, r, c: activeCol + 1, text: cell.text, rowspan: cell.rowspan, colspan: cell.colspan - 1,
-      };
-    } else if (!cell.anchor && cell.anchorR === r) {
-      data.grid[r][cell.anchorC].colspan = Math.max(1, data.grid[r][cell.anchorC].colspan - 1);
+  if (!activeWorksheet) return;
+  const grid = readGridFromWorksheet(activeWorksheet);
+  if (grid[0].length <= 1) return;
+  const delAt = Math.max(0, Math.min(activeCol, grid[0].length - 1));
+
+  const merges = [];
+  for (let r = 0; r < grid.length; r++) {
+    for (let c = 0; c < grid[r].length; c++) {
+      const cell = grid[r][c];
+      if (cell.anchor && (cell.rowspan > 1 || cell.colspan > 1)) {
+        merges.push({ r, c, rowspan: cell.rowspan, colspan: cell.colspan, text: cell.text });
+      }
     }
-    data.grid[r].splice(activeCol, 1);
   }
-  data.alignment.splice(activeCol, 1);
-  const nextC = Math.max(0, Math.min(activeCol, data.grid[0].length - 1));
-  const clamped = getCellAnchor(data.grid, activeRow, nextC);
+
+  suppressJssSync = true;
+  try {
+    for (const m of merges) {
+      activeWorksheet.removeMerge(cellName(m.c, m.r));
+    }
+    const nextMerges = [];
+    for (const m of merges) {
+      if (m.c === delAt && m.colspan > 1) {
+        activeWorksheet.setValueFromCoords(delAt + 1, m.r, m.text);
+        nextMerges.push({ r: m.r, c: delAt, rowspan: m.rowspan, colspan: m.colspan - 1 });
+      } else if (m.c < delAt && m.c + m.colspan - 1 >= delAt) {
+        nextMerges.push({ r: m.r, c: m.c, rowspan: m.rowspan, colspan: m.colspan - 1 });
+      } else if (m.c > delAt) {
+        nextMerges.push({ r: m.r, c: m.c - 1, rowspan: m.rowspan, colspan: m.colspan });
+      } else if (m.c !== delAt) {
+        nextMerges.push({ r: m.r, c: m.c, rowspan: m.rowspan, colspan: m.colspan });
+      }
+    }
+    activeWorksheet.deleteColumn(delAt, 1);
+    for (const m of nextMerges) {
+      if (m.rowspan > 1 || m.colspan > 1) {
+        activeWorksheet.setMerge(cellName(m.c, m.r), m.colspan, m.rowspan);
+      }
+    }
+  } finally {
+    suppressJssSync = false;
+  }
+
+  syncSpreadsheetToDoc();
+  const nextGrid = readGridFromWorksheet(activeWorksheet);
+  const nextC = Math.max(0, Math.min(delAt, nextGrid[0].length - 1));
+  const clamped = getCellAnchor(nextGrid, Math.min(activeRow, nextGrid.length - 1), nextC);
   resetCellSelection(clamped.r, clamped.c);
-  applyTableEdit(token, data, true);
   focusSheetCell(activeRow, activeCol);
 });
 
 byId('table-merge').addEventListener('click', () => {
-  const token = getTableTokens()[selectedTableIndex];
-  if (!token) return;
-  const data = cloneTableData(token);
-  const bounds = getSelectionBounds(data.grid);
-  if (!canMergeBounds(data.grid, bounds)) return;
+  if (!activeWorksheet) return;
+  const grid = readGridFromWorksheet(activeWorksheet);
+  const bounds = getSelectionBounds(grid);
+  if (!canMergeBounds(grid, bounds)) return;
   const { minR, maxR, minC, maxC } = bounds;
   const parts = [];
-  for (let r = minR; r <= maxR; r++) {
-    for (let c = minC; c <= maxC; c++) {
-      const cell = data.grid[r][c];
-      if (cell.anchor && cell.text.trim()) parts.push(cell.text.trim());
+  suppressJssSync = true;
+  try {
+    for (let r = minR; r <= maxR; r++) {
+      for (let c = minC; c <= maxC; c++) {
+        const cell = grid[r][c];
+        if (cell.anchor && cell.text.trim()) parts.push(cell.text.trim());
+        if (cell.anchor && (cell.rowspan > 1 || cell.colspan > 1)) {
+          activeWorksheet.removeMerge(cellName(c, r));
+        }
+      }
     }
-  }
-  data.grid[minR][minC] = {
-    anchor: true,
-    r: minR,
-    c: minC,
-    text: parts.join(' '),
-    rowspan: maxR - minR + 1,
-    colspan: maxC - minC + 1,
-  };
-  for (let r = minR; r <= maxR; r++) {
-    for (let c = minC; c <= maxC; c++) {
-      if (r === minR && c === minC) continue;
-      data.grid[r][c] = { anchor: false, anchorR: minR, anchorC: minC };
-    }
+    activeWorksheet.setValueFromCoords(minC, minR, parts.join(' '));
+    activeWorksheet.setMerge(cellName(minC, minR), maxC - minC + 1, maxR - minR + 1);
+  } finally {
+    suppressJssSync = false;
   }
   resetCellSelection(minR, minC);
-  applyTableEdit(token, data, true);
+  syncSpreadsheetToDoc();
   focusSheetCell(minR, minC);
 });
 
 byId('table-unmerge').addEventListener('click', () => {
-  const token = getTableTokens()[selectedTableIndex];
-  if (!token) return;
-  const data = cloneTableData(token);
-  const bounds = getSelectionBounds(data.grid);
-  if (!hasMergedInBounds(data.grid, bounds)) return;
-  for (let r = bounds.minR; r <= bounds.maxR; r++) {
-    for (let c = bounds.minC; c <= bounds.maxC; c++) {
-      const cell = data.grid[r][c];
-      if (cell.anchor && (cell.rowspan > 1 || cell.colspan > 1)) {
-        const { rowspan, colspan } = cell;
-        cell.rowspan = 1;
-        cell.colspan = 1;
-        for (let rr = r; rr < r + rowspan; rr++) {
-          for (let cc = c; cc < c + colspan; cc++) {
-            if (rr === r && cc === c) continue;
-            data.grid[rr][cc] = { anchor: true, r: rr, c: cc, text: '', rowspan: 1, colspan: 1 };
-          }
+  if (!activeWorksheet) return;
+  const grid = readGridFromWorksheet(activeWorksheet);
+  const bounds = getSelectionBounds(grid);
+  if (!hasMergedInBounds(grid, bounds)) return;
+  suppressJssSync = true;
+  try {
+    for (let r = bounds.minR; r <= bounds.maxR; r++) {
+      for (let c = bounds.minC; c <= bounds.maxC; c++) {
+        const cell = grid[r][c];
+        if (cell.anchor && (cell.rowspan > 1 || cell.colspan > 1)) {
+          activeWorksheet.removeMerge(cellName(c, r));
         }
       }
     }
+  } finally {
+    suppressJssSync = false;
   }
-  applyTableEdit(token, data, true);
+  syncSpreadsheetToDoc();
   focusSheetCell(activeRow, activeCol);
 });
 
@@ -2592,6 +2581,7 @@ byId('table-align-group').addEventListener('click', (event) => {
   const data = cloneTableData(token);
   const nextAlign = data.alignment[activeCol] === button.dataset.align ? null : button.dataset.align;
   data.alignment[activeCol] = nextAlign;
+  tableColumnAlignment[activeCol] = nextAlign;
   applyTableEdit(token, data, true);
   focusSheetCell(activeRow, activeCol);
 });
