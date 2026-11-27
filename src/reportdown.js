@@ -3,8 +3,9 @@ import katex from 'katex';
 import { blocks, kinds, mathRelation } from './blocks.js';
 import { inlines } from './inline.js';
 import { rewriteMathUnits } from './math-units.js';
+import { renderCoverHtml, resolveTemplate } from './templates.js';
 
-const md = new MarkdownIt({ html: false, linkify: true }).use(blocks).use(inlines);
+const md = new MarkdownIt({ html: true, linkify: true }).use(blocks).use(inlines);
 const escape = md.utils.escapeHtml;
 const baseImage = md.renderer.rules.image;
 
@@ -207,6 +208,7 @@ export function parseReport(source) {
   const normalized = source.replace(/\r\n?/g, '\n').replace(/\0/g, '\uFFFD');
   const env = {
     sourceMap: createSourceMap(normalized),
+    cover: null,
     targets: [],
     index: { fig: new Map(), tbl: new Map(), eq: new Map() },
     citations: new Map(),
@@ -287,6 +289,7 @@ const tokenRange = (token, env) => sourceRange(token.map[0] + 1, token.map[1], e
 const blank = () => '';
 md.renderer.rules.rd_comment = blank;
 md.renderer.rules.rd_inline_comment = blank;
+md.renderer.rules.rd_cover = blank;
 md.renderer.rules.rd_citation_definition = blank;
 md.renderer.rules.rd_list_reset = blank;
 md.renderer.rules.rd_page_break = () => '<div class="rd-page-break" aria-label="改ページ"></div>\n';
@@ -350,11 +353,17 @@ md.renderer.rules.rd_equation = (tokens, index, _options, env) => {
 
 export function renderReport(document, options = {}) {
   const env = { ...document, ...options };
+  const template = resolveTemplate(options.template, options.customTemplates);
   const tokens = env.sourceLines ? document.tokens.map((token) => {
     if (!token.tag || !token.map || token.hidden || token.nesting < 0) return token;
     return Object.assign(Object.create(token), { attrs: [
       ...(token.attrs ?? []), ['data-source-start', String(token.map[0] + 1)], ['data-source-end', String(token.map[1])],
     ] });
   }) : document.tokens;
-  return md.renderer.render(tokens, md.options, env);
+  const style = options.includeStyle !== false && template.css
+    ? `<style class="rd-template-style">${template.css.replace(/<\/style/gi, '<\\/style')}</style>\n`
+    : '';
+  const coverAttrs = document.cover ? sourceRange(document.cover.startLine, document.cover.endLine, env) : '';
+  const cover = renderCoverHtml(document.cover, template, escape, coverAttrs);
+  return style + cover + md.renderer.render(tokens, md.options, env);
 }

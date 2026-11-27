@@ -9,6 +9,7 @@ import 'katex/dist/katex.min.css';
 import './studio.css';
 import './paper.css';
 import { parseReport, renderMathPreview, renderReport } from './reportdown.js';
+import { applyCoverFieldsToSource, builtinTemplates, parseTemplateDefinition, resolveTemplate } from './templates.js';
 import { bindNumbers, collectReferenceTargets, completeRelative, filterReferenceTargets, findReferenceQuery, insertReference, renameReferences } from './references.js';
 import { layOutReport } from './layout.js';
 import { example } from './example.js';
@@ -144,7 +145,14 @@ document.querySelector('#app').innerHTML = `
     </section>
     <div class="resizer" data-resize="preview" role="separator" aria-orientation="vertical" aria-label="エディタとプレビューの幅を変更"></div>
     <section class="preview-panel panel" aria-label="組版プレビュー">
-      <div class="panel-heading"><div class="panel-title">${icon('eye')}<span>組版プレビュー</span></div><div class="page-meta"><span class="paper-size">A4</span><span id="page-count"></span></div></div>
+      <div class="panel-heading">
+        <div class="panel-title">${icon('eye')}<span>組版プレビュー</span></div>
+        <div class="template-controls">
+          <select id="template-select" class="template-select" aria-label="テンプレートを選択"></select>
+          <button id="load-template" class="quiet" title="テンプレート (.json) を読み込む">読込</button>
+        </div>
+        <div class="page-meta"><span class="paper-size">A4</span><span id="page-count"></span></div>
+      </div>
       <div id="preview" tabindex="0" aria-label="A4 プレビュー"></div>
     </section>
     <div class="mobile-modes" aria-label="表示切替"><button data-mode="source" aria-pressed="true">${icon('code')} 原稿</button><button data-mode="preview" aria-pressed="false">${icon('eye')} プレビュー</button></div>
@@ -194,6 +202,7 @@ document.querySelector('#app').innerHTML = `
   <input type="file" id="document-input" accept=".rd,.md,.reportdown,.txt,text/plain" hidden>
   <input type="file" id="folder-input" webkitdirectory multiple hidden>
   <input type="file" id="image-input" accept="image/*" hidden>
+  <input type="file" id="template-input" accept=".json,application/json" hidden>
   <div class="staging" id="staging" aria-hidden="true" inert></div>`;
 
 const byId = (id) => document.getElementById(id);
@@ -201,6 +210,34 @@ const preview = byId('preview');
 const staging = byId('staging');
 const workspace = document.querySelector('.workspace');
 const storageKey = 'reportdown.studio.draft.v1';
+const templateStorageKey = 'reportdown.studio.templates.v1';
+let activeTemplateId = 'default';
+let customTemplates = [];
+try {
+  const savedTemplates = JSON.parse(localStorage.getItem(templateStorageKey) || 'null');
+  if (savedTemplates && typeof savedTemplates === 'object') {
+    if (Array.isArray(savedTemplates.customTemplates)) {
+      customTemplates = savedTemplates.customTemplates.map((item) => parseTemplateDefinition(item));
+    }
+    if (typeof savedTemplates.activeTemplateId === 'string') {
+      activeTemplateId = savedTemplates.activeTemplateId;
+    }
+  }
+} catch {}
+const saveTemplateState = () => {
+  try {
+    localStorage.setItem(templateStorageKey, JSON.stringify({
+      activeTemplateId,
+      customTemplates: customTemplates.map(({ id, name, description, css, cover }) => ({
+        id,
+        name,
+        description,
+        css,
+        cover: cover ? { fields: cover.fields, template: cover.template } : null,
+      })),
+    }));
+  } catch {}
+};
 const assets = new Map();
 const assetHandles = new Map();
 const assetSignatures = new Map();
@@ -820,7 +857,7 @@ function refresh(force = false, layoutChanged = false) {
   showFigures(doc);
   showEquations(doc);
   refreshTableList(doc);
-  const html = renderReport(doc, { resolveImage, sourceLines: true });
+  const html = renderReport(doc, { resolveImage, sourceLines: true, template: activeTemplateId, customTemplates });
   activeLayout = layOutReport(html, staging, preview, () => revision === generation).then((result) => {
     if (!result || revision !== generation) return;
     previewModel = doc;
@@ -2660,6 +2697,58 @@ new ResizeObserver(([entry]) => {
   const zoom = Math.max(.28, Math.min(.86, (entry.contentRect.width - 2) / (210 * 96 / 25.4)));
   preview.style.setProperty('--paper-zoom', String(zoom));
 }).observe(preview);
+
+const templateSelect = byId('template-select');
+const renderTemplateOptions = () => {
+  const all = [...builtinTemplates, ...customTemplates];
+  templateSelect.replaceChildren(...all.map((tpl) => {
+    const option = document.createElement('option');
+    option.value = tpl.id;
+    option.textContent = tpl.name;
+    if (tpl.description) option.title = tpl.description;
+    return option;
+  }));
+  const resolved = resolveTemplate(activeTemplateId, customTemplates);
+  activeTemplateId = resolved.id;
+  templateSelect.value = activeTemplateId;
+};
+const applyTemplate = (template, autoFillCover = true) => {
+  activeTemplateId = template.id;
+  saveTemplateState();
+  renderTemplateOptions();
+  if (autoFillCover && template.cover?.fields?.length) {
+    const applied = applyCoverFieldsToSource(view.state.doc.toString(), template.cover.fields);
+    if (applied.changed && applied.changes) {
+      view.dispatch({ changes: applied.changes });
+    }
+  }
+  refresh(true, true);
+};
+
+templateSelect.addEventListener('change', () => {
+  const tpl = resolveTemplate(templateSelect.value, customTemplates);
+  applyTemplate(tpl, tpl.id !== 'default');
+});
+byId('load-template').addEventListener('click', () => {
+  byId('template-input').value = '';
+  byId('template-input').click();
+});
+byId('template-input').addEventListener('change', async (event) => {
+  const file = event.target.files?.[0];
+  if (!file) return;
+  try {
+    const text = await file.text();
+    const fallbackId = `custom-${file.name.replace(/\.json$/iu, '') || Date.now()}`;
+    const tpl = parseTemplateDefinition(text, fallbackId);
+    const index = customTemplates.findIndex((item) => item.id === tpl.id);
+    if (index >= 0) customTemplates[index] = tpl;
+    else customTemplates.push(tpl);
+    applyTemplate(tpl, true);
+  } catch (error) {
+    showDiagnostics(model.diagnostics, [`テンプレートの読み込みに失敗しました: ${error.message}`]);
+  }
+});
+renderTemplateOptions();
 
 saveDraft();
 showCaret(view.state);

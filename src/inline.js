@@ -27,7 +27,7 @@ export function inlines(md) {
     };
 
     if (char === '<') {
-      const comment = /^<!\+[\s\S]*?\+>/.exec(rest);
+      const comment = /^<!--[\s\S]*?-->/.exec(rest);
       if (comment) return emit('rd_inline_comment', comment[0].length);
       const bp = /^<bp\s*\/?>/i.exec(rest);
       if (bp) return emit('rd_inline_break', bp[0].length);

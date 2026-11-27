@@ -58,6 +58,14 @@
 .rd-content :is(.rd-numbered-list, .rd-bibliography) { padding-left: 3em; }
 :is(.rd-numbered-list, .rd-bibliography) > li::marker { content: "(" counter(list-item) ")\2002"; }
 .rd-citation { line-height: 0; }
+.rd-cover-sheet .rd-page-number { display: none; }
+.rd-cover { box-sizing: border-box; min-height: calc(var(--paper-height) - 2 * var(--paper-y) - 6mm); }
+.rd-cover-inner { display: flex; flex-direction: column; justify-content: space-between; min-height: calc(var(--paper-height) - 2 * var(--paper-y) - 6mm); padding: 24mm 8mm 18mm; text-align: center; }
+.rd-cover-title { font-size: 24pt; margin: 0 0 .45em; }
+.rd-cover-subtitle { font-size: 13pt; color: #444; margin: 0; text-indent: 0; }
+.rd-cover-meta { margin: 0 auto; border-collapse: collapse; font-size: 11pt; min-width: 100mm; }
+.rd-cover-meta :is(th, td) { border: none; border-bottom: .4pt solid #aaa; padding: .55em .9em; text-align: left; }
+.rd-cover-meta th { width: 32mm; color: #333; }
 
 @media screen {
   #preview .rd-layout { zoom: var(--paper-zoom, .62); }

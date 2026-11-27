@@ -158,12 +158,47 @@ export function blocks(md) {
       return index;
     };
 
-    if (first.startsWith('<!+')) {
+    if (first.startsWith('<!--')) {
       let next = start;
-      while (next < end && !line(next).includes('+>')) next++;
-      if (next < end && /\+>\s*\S/.test(line(next))) return false;
-      if (!silent && next === end) warn('コメントの閉じ記号 +> がありません。');
+      const firstClose = first.indexOf('-->', 4);
+      if (firstClose !== -1) {
+        if (/\S/.test(first.slice(firstClose + 3))) return false;
+        return emit('rd_comment', start + 1);
+      }
+      next++;
+      while (next < end && !line(next).includes('-->')) next++;
+      if (next < end && /-->\s*\S/.test(line(next))) return false;
+      if (!silent && next === end) warn('コメントの閉じ記号 --> がありません。');
       return emit('rd_comment', Math.min(next + 1, end));
+    }
+    if (/^==cover==\s*$/u.test(first)) {
+      const atHead = state.tokens.every((token) => token.type === 'rd_comment');
+      if (!atHead) {
+        if (!silent) warn('表紙ブロック ==cover== は文書の先頭に記述してください。');
+        return false;
+      }
+      let next = start + 1;
+      while (next < end && !/^===\s*$/u.test(line(next))) next++;
+      if (!silent && next === end) warn('表紙ブロックの閉じ記号 === がありません。');
+      if (silent) return true;
+      const fields = [];
+      const data = {};
+      for (let index = start + 1; index < next; index++) {
+        const text = line(index).trim();
+        if (!text || /^<!--[\s\S]*-->$/.test(text)) continue;
+        const match = /^([^:：\n]+?)\s*[:：]\s*(.*)$/u.exec(text);
+        if (!match) {
+          state.env.diagnostics.push({ line: index + 1, message: '表紙の項目は「項目名: 内容」の形式で記述してください。' });
+          continue;
+        }
+        const key = match[1].trim();
+        const value = match[2].trim();
+        fields.push({ key, value, line: index + 1 });
+        data[key] = value;
+      }
+      const cover = { fields, data, startLine: start + 1, endLine: Math.min(next + 1, end) };
+      state.env.cover = cover;
+      return emit('rd_cover', Math.min(next + 1, end), cover);
     }
     if (pageBreak.test(first)) return emit('rd_page_break', start + 1);
     if (listReset.test(first)) return emit('rd_list_reset', start + 1);

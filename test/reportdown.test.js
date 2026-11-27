@@ -2,6 +2,7 @@ import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { ChangeSet } from '@codemirror/state';
 import { parseReport, renderReport } from '../src/reportdown.js';
+import { applyCoverFieldsToSource, parseTemplateDefinition } from '../src/templates.js';
 import { bindNumbers, collectReferenceTargets, completeRelative, filterReferenceTargets, findReferenceQuery, insertReference, parseReferenceQuery, renameReferences } from '../src/references.js';
 
 const apply = (source, changes) => [...changes].sort((a, b) => b.from - a.from).reduce((text, { from, to = from, insert }) =>
@@ -94,7 +95,7 @@ test('citations are ordered by first mention and hyphen lists reset on heading c
 });
 
 test('math, URLs, comments, code and page breaks coexist', () => {
-  const doc = parseReport('# 実験\n\n<!+ @eq:invalid +>\n\n`x` と $y$。改行//次\\\\次 https://example.org/a//b\n\n```text\n図1.1\n```\n\n<bp/>\n\n最後');
+  const doc = parseReport('# 実験\n\n<!-- @eq:invalid -->\n\n`x` と $y$。改行//次\\\\次 https://example.org/a//b\n\n```text\n図1.1\n```\n\n<bp/>\n\n最後');
   const html = renderReport(doc);
   assert.deepEqual(doc.diagnostics, []);
   assert.deepEqual(doc.references, []);
@@ -208,11 +209,13 @@ test('direct numbers follow a moved target and relative completion writes a real
   assert.equal(completed.references[0].meta.target.label, '式1.1');
 });
 
-test('unsafe HTML and ambiguous targets do not become active links', () => {
-  const doc = parseReport('# 章\n\n<script>alert(1)</script>\n\n@fig:装置\n\n![装置](a.png)\n\n![装置](b.png)');
+test('HTML outside code blocks is rendered, code blocks stay escaped, and ambiguous targets stay unresolved', () => {
+  const doc = parseReport('# 章\n\n<div class="custom-box">注記</div>\n\n```html\n<span class="in-code">code</span>\n```\n\n@fig:装置\n\n![装置](a.png)\n\n![装置](b.png)');
+  const html = renderReport(doc);
   assert.match(doc.diagnostics[0].message, /複数/);
-  assert.doesNotMatch(renderReport(doc), /<script>/);
-  assert.match(renderReport(doc), /rd-unresolved/);
+  assert.match(html, /<div class="custom-box">注記<\/div>/);
+  assert.match(html, /&lt;span class=&quot;in-code&quot;&gt;code&lt;\/span&gt;/);
+  assert.match(html, /rd-unresolved/);
 });
 
 test('preview source ranges cover paragraphs, list items, figures, tables and equations', () => {
@@ -280,4 +283,76 @@ test('citation references record source spans and support @c/@cite autocomplete'
   const allTargets = collectReferenceTargets(doc);
   assert.deepEqual(filterReferenceTargets(allTargets, parseReferenceQuery('c')).map((t) => t.label), ['(1)', '(2)']);
   assert.deepEqual(filterReferenceTargets(allTargets, parseReferenceQuery('c2')).map((t) => t.label), ['(2)']);
+});
+
+test('HTML comments are stripped in both block and inline contexts without triggering diagnostics', () => {
+  const doc = parseReport([
+    '<!-- ブロックコメント @fig:missing -->',
+    '',
+    '# 章',
+    '',
+    '本文 <!-- インライン @eq:missing --> 続き。',
+    '',
+    '<!--',
+    '複数行コメント',
+    '-->',
+  ].join('\n'));
+  const html = renderReport(doc);
+  assert.deepEqual(doc.diagnostics, []);
+  assert.doesNotMatch(html, /ブロックコメント|インライン|複数行コメント|<!--/);
+  assert.match(html, /本文\s+続き。/);
+});
+
+test('==cover== block parses metadata and renders with default or custom templates', () => {
+  const doc = parseReport([
+    '==cover==',
+    'タイトル: 回路実験',
+    '所属: 工学部',
+    '氏名: 山田 太郎',
+    '===',
+    '',
+    '# 目的',
+    '',
+    '実験の目的を述べる。',
+  ].join('\n'));
+  assert.deepEqual(doc.diagnostics, []);
+  assert.equal(doc.cover.data['タイトル'], '回路実験');
+  assert.equal(doc.cover.data['氏名'], '山田 太郎');
+
+  const defaultHtml = renderReport(doc);
+  assert.match(defaultHtml, /<div class="rd-cover">/);
+  assert.match(defaultHtml, /<h1 class="rd-cover-title">回路実験<\/h1>/);
+  assert.doesNotMatch(defaultHtml, /==cover==/);
+
+  const customTemplate = parseTemplateDefinition({
+    id: 'lab',
+    name: '研究室',
+    css: '.rd-layout .rd-content { font-size: 10pt; }',
+    cover: {
+      fields: ['タイトル', '氏名'],
+      template: '<section class="custom-cover"><h1>{{タイトル}}</h1><p>{{氏名}}</p></section>',
+    },
+  });
+  const customHtml = renderReport(doc, { template: customTemplate });
+  assert.match(customHtml, /<style class="rd-template-style">\.rd-layout \.rd-content \{ font-size: 10pt; \}<\/style>/);
+  assert.match(customHtml, /<section class="custom-cover"><h1>回路実験<\/h1><p>山田 太郎<\/p><\/section>/);
+});
+
+test('applyCoverFieldsToSource inserts cover block and appends only missing template fields', () => {
+  const inserted = applyCoverFieldsToSource('# 目的\n\n本文', [
+    { key: '実験題目', defaultValue: '' },
+    { key: '氏名', defaultValue: '未設定' },
+  ]);
+  assert.equal(inserted.changed, true);
+  assert.match(inserted.source, /^==cover==\n実験題目: \n氏名: 未設定\n===\n\n# 目的/);
+
+  const updated = applyCoverFieldsToSource(inserted.source.replace('実験題目: ', '実験題目: 増幅回路'), [
+    { key: '実験題目', defaultValue: '' },
+    { key: '氏名', defaultValue: '' },
+    { key: '実験日', defaultValue: '2026-11-27' },
+  ]);
+  assert.equal(updated.changed, true);
+  assert.match(updated.source, /実験題目: 増幅回路/);
+  assert.match(updated.source, /氏名: 未設定/);
+  assert.match(updated.source, /実験日: 2026-11-27\n===/);
 });

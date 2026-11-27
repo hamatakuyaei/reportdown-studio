@@ -106,6 +106,10 @@ export async function layOutReport(html, staging, preview, isCurrent) {
   layout.className = 'rd-layout';
   const initial = makePage(1);
   initial.content.innerHTML = html;
+  const templateStyles = [...initial.content.querySelectorAll(':scope > style.rd-template-style')];
+  layout.prepend(...templateStyles);
+  const cover = initial.content.querySelector(':scope > .rd-cover');
+  if (cover) cover.remove();
   layout.append(initial.sheet);
   staging.append(layout);
   try {
@@ -123,6 +127,14 @@ export async function layOutReport(html, staging, preview, isCurrent) {
 
     let count = 1;
     let page = initial;
+    if (cover) {
+      initial.sheet.classList.add('rd-cover-sheet');
+      initial.content.append(cover);
+      if (blocks.length) {
+        page = makePage(++count);
+        layout.append(page.sheet);
+      }
+    }
     let oversized = 0;
     const nextPage = () => {
       page = makePage(++count);
