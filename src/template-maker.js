@@ -4,7 +4,7 @@ import './paper.css';
 import './template-maker.css';
 import { parseReport, renderReport } from './reportdown.js';
 import { layOutReport } from './layout.js';
-import { builtinTemplates, parseTemplateDefinition } from './templates.js';
+import { builtinTemplates, defaultPaperCss, parseTemplateDefinition } from './templates.js';
 import logoUrl from '../assets/Logo/Studio.svg';
 
 const templateStorageKey = 'reportdown.studio.templates.v1';
@@ -13,6 +13,7 @@ const blankPreset = {
   id: 'my-template',
   name: 'カスタムテンプレート',
   description: 'カスタム書式と表紙を定義したテンプレートです。',
+  replaceDefaultCss: false,
   css: [
     '.rd-layout .rd-content {',
     '  font-size: 10.5pt;',
@@ -85,6 +86,10 @@ const cssSnippets = [
     label: '表紙タイトル装飾',
     code: '\n.rd-layout .rd-cover-title {\n  font-size: 24pt;\n  font-weight: 700;\n  border-bottom: 1.5pt solid #111827;\n  padding-bottom: 5mm;\n}\n',
   },
+  {
+    label: 'カスタム HTML 枠 (.note)',
+    code: '\n.rd-layout .note {\n  margin: 0.8em 0;\n  padding: 0.7em 1em;\n  border-left: 3pt solid #294fc7;\n  background: #f3f6ff;\n}\n',
+  },
 ];
 
 document.querySelector('#template-maker-app').innerHTML = `
@@ -109,6 +114,7 @@ document.querySelector('#template-maker-app').innerHTML = `
           <div class="tm-preset-bar">
             <select id="tm-preset" class="tm-select" aria-label="プリセットから読み込む">
               <option value="blank">カスタム雛形</option>
+              <option value="default-full">規定（フル CSS 編集）</option>
               <option value="experiment">実験レポート（組み込み）</option>
               <option value="technical">技術報告書（組み込み）</option>
             </select>
@@ -149,9 +155,16 @@ document.querySelector('#template-maker-app').innerHTML = `
           <p class="tm-hint">上の項目チップをクリックすると <code>{{項目名}}</code> をカーソル位置に挿入できます。空欄にすると自動表紙レイアウトが使われます。</p>
         </div>
         <div id="tm-panel-css" hidden>
+          <div class="tm-preset-bar" style="margin-bottom: 8px; justify-content: space-between;">
+            <label style="display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600; cursor: pointer;">
+              <input id="tm-replace-css" type="checkbox">
+              規定の CSS を置き換えて適用（規定ルールの削除・変更をそのまま反映）
+            </label>
+            <button id="tm-load-default-css" type="button" class="quiet">規定の CSS を読込</button>
+          </div>
           <div id="tm-css-chips" class="tm-chips"></div>
           <textarea id="tm-css" class="tm-textarea" spellcheck="false" placeholder=".rd-layout .rd-content { ... }"></textarea>
-          <p class="tm-hint"><code>.rd-layout</code> や <code>.rd-content</code>、<code>.rd-cover</code> 配下にスタイルを記述してください（エディタ UI への干渉を防げます）。</p>
+          <p class="tm-hint"><code>.rd-layout</code> や <code>.rd-content</code>、<code>.rd-cover</code> 配下にスタイルを記述してください。新しいクラス（例: <code>.rd-layout .note</code>）を定義して本文の HTML タグから使うこともできます。</p>
         </div>
         <div id="tm-panel-json" hidden>
           <textarea id="tm-json-out" class="tm-textarea" readonly spellcheck="false"></textarea>
@@ -204,6 +217,7 @@ function buildTemplateObject() {
   const name = byId('tm-name').value.trim() || id;
   const description = byId('tm-desc').value.trim();
   const css = byId('tm-css').value;
+  const replaceDefaultCss = byId('tm-replace-css').checked;
   const coverHtml = byId('tm-cover-html').value.trim();
   const fields = state.cover.fields
     .map((field) => ({ key: field.key.trim(), defaultValue: field.defaultValue }))
@@ -212,6 +226,7 @@ function buildTemplateObject() {
     id,
     name,
     description,
+    replaceDefaultCss,
     css,
     cover: {
       fields,
@@ -315,6 +330,7 @@ function loadTemplateIntoForm(tpl) {
     id: tpl.id || 'custom-template',
     name: tpl.name || 'カスタムテンプレート',
     description: tpl.description || '',
+    replaceDefaultCss: Boolean(tpl.replaceDefaultCss),
     css: tpl.css || '',
     cover: {
       fields: (tpl.cover?.fields ?? []).map((f) => ({ key: f.key, defaultValue: f.defaultValue ?? '' })),
@@ -324,6 +340,7 @@ function loadTemplateIntoForm(tpl) {
   byId('tm-id').value = state.id;
   byId('tm-name').value = state.name;
   byId('tm-desc').value = state.description;
+  byId('tm-replace-css').checked = state.replaceDefaultCss;
   byId('tm-css').value = state.css;
   byId('tm-cover-html').value = state.cover.template;
   renderFieldsList();
@@ -365,6 +382,13 @@ byId('tm-css-chips').replaceChildren(...cssSnippets.map((snippet) => {
 for (const id of ['tm-id', 'tm-name', 'tm-desc', 'tm-css', 'tm-cover-html']) {
   byId(id).addEventListener('input', () => schedulePreview());
 }
+byId('tm-replace-css').addEventListener('change', () => schedulePreview(true));
+byId('tm-load-default-css').addEventListener('click', () => {
+  byId('tm-css').value = defaultPaperCss;
+  byId('tm-replace-css').checked = true;
+  schedulePreview(true);
+  setStatus('規定の CSS を読み込みました（編集してそのまま反映できます）');
+});
 
 byId('tm-add-field').addEventListener('click', () => {
   state.cover.fields.push({ key: '', defaultValue: '' });
@@ -389,6 +413,18 @@ byId('tm-apply-preset').addEventListener('click', () => {
   if (key === 'blank') {
     loadTemplateIntoForm(blankPreset);
     setStatus('カスタム雛形を読み込みました');
+    return;
+  }
+  if (key === 'default-full') {
+    const def = builtinTemplates[0];
+    loadTemplateIntoForm({
+      ...def,
+      id: 'default-custom',
+      name: '規定ベース（カスタム）',
+      replaceDefaultCss: true,
+      css: defaultPaperCss,
+    });
+    setStatus('規定の組版 CSS をすべて読み込みました');
     return;
   }
   const found = builtinTemplates.find((t) => t.id === key);
@@ -443,6 +479,7 @@ byId('tm-register-btn').addEventListener('click', () => {
     id: tpl.id,
     name: tpl.name,
     description: tpl.description,
+    replaceDefaultCss: tpl.replaceDefaultCss,
     css: tpl.css,
     cover: tpl.cover ? { fields: tpl.cover.fields, template: tpl.cover.template } : null,
   });

@@ -1,3 +1,53 @@
+export const defaultPaperCss = `
+.rd-layout {
+  --paper-width: 210mm;
+  --paper-height: 297mm;
+  --paper-x: 19mm;
+  --paper-y: 18mm;
+}
+.rd-layout .rd-page-number { position: absolute; top: 6mm; right: var(--paper-x); color: #414141; font-size: 9pt; }
+.rd-layout .rd-content {
+  color: #171717;
+  font: 11pt / 1.65 "Yu Mincho", "Hiragino Mincho ProN", "Noto Serif CJK JP", "MS PMincho", serif;
+  line-break: strict;
+  overflow-wrap: anywhere;
+}
+.rd-layout .rd-content :is(h1, h2, h3, h4, h5, h6) {
+  font-family: "Yu Gothic UI", "Hiragino Kaku Gothic ProN", sans-serif;
+  line-height: 1.35; font-weight: 700; margin: 1.15em 0 .52em;
+}
+.rd-layout .rd-content h1 { font-size: 19pt; }
+.rd-layout .rd-content h2 { font-size: 14pt; }
+.rd-layout .rd-content h3 { font-size: 12pt; }
+.rd-layout .rd-content :is(h4, h5, h6) { font-size: 11pt; }
+.rd-layout .rd-content > .rd-keep-heading:first-child > :first-child { margin-top: 0; }
+.rd-layout .rd-heading-number { margin-inline-end: .6em; font-variant-numeric: tabular-nums; }
+.rd-layout .rd-content p { margin: 0 0 .65em; text-indent: 1em; }
+.rd-layout .rd-content li > p { text-indent: 0; }
+.rd-layout .rd-content a { color: #244395; text-underline-offset: 2px; }
+.rd-layout .rd-content .rd-ref { text-decoration: none; }
+.rd-layout .rd-content .rd-ref:hover { text-decoration: underline; }
+.rd-layout .rd-content blockquote { margin: .8em 0; padding: 0 0 0 .9em; border-left: 2px solid #aaa; }
+.rd-layout .rd-content pre { margin: 1em 0; padding: 8px; background: #f4f5f7; font-size: 9pt; white-space: pre-wrap; }
+.rd-layout .rd-content img { max-width: 100%; height: auto; }
+.rd-layout .rd-content :is(.rd-figure, .rd-table, .rd-equation) { text-align: center; margin: 1lh 0; }
+.rd-layout .rd-content figcaption, .rd-layout .rd-content .rd-table-caption { text-align: center; font-size: 10pt; }
+.rd-layout .rd-content figcaption { margin-top: .45em; }
+.rd-layout .rd-content .rd-table-caption { margin-bottom: .45em; }
+.rd-layout .rd-content table { border-collapse: collapse; margin: 0 auto; font-size: 10.5pt; max-width: 100%; }
+.rd-layout .rd-content :is(th, td) { border: .4pt solid #555; padding: .22em .85em; }
+.rd-layout .rd-content th { font-weight: 700; }
+.rd-layout .rd-content ul, .rd-layout .rd-content ol { padding-left: 1.9em; }
+.rd-layout .rd-content :is(.rd-numbered-list, .rd-bibliography) { padding-left: 3em; }
+.rd-layout :is(.rd-numbered-list, .rd-bibliography) > li::marker { content: "(" counter(list-item) ")\\2002"; }
+.rd-layout .rd-cover-inner { display: flex; flex-direction: column; justify-content: space-between; min-height: calc(var(--paper-height) - 2 * var(--paper-y) - 6mm); padding: 24mm 8mm 18mm; text-align: center; }
+.rd-layout .rd-cover-title { font-size: 24pt; margin: 0 0 .45em; }
+.rd-layout .rd-cover-subtitle { font-size: 13pt; color: #444; margin: 0; text-indent: 0; }
+.rd-layout .rd-cover-meta { margin: 0 auto; border-collapse: collapse; font-size: 11pt; min-width: 100mm; }
+.rd-layout .rd-cover-meta :is(th, td) { border: none; border-bottom: .4pt solid #aaa; padding: .55em .9em; text-align: left; }
+.rd-layout .rd-cover-meta th { width: 32mm; color: #333; }
+`.trim();
+
 const defaultCoverTemplate = (cover, escapeHtml) => {
   const titleField = cover.fields.find((field) => /^(?:タイトル|題目|実験題目|title)$/iu.test(field.key));
   const subtitleField = cover.fields.find((field) => /^(?:サブタイトル|副題|subtitle)$/iu.test(field.key));
@@ -207,6 +257,7 @@ export function parseTemplateDefinition(input, fallbackId = 'custom') {
   const name = String(raw.name || id).trim();
   const description = String(raw.description ?? '').trim();
   const css = typeof raw.css === 'string' ? raw.css : '';
+  const replaceDefaultCss = Boolean(raw.replaceDefaultCss);
   const cover = raw.cover && typeof raw.cover === 'object'
     ? {
         fields: normalizeFields(raw.cover.fields),
@@ -214,7 +265,7 @@ export function parseTemplateDefinition(input, fallbackId = 'custom') {
         render: typeof raw.cover.render === 'function' ? raw.cover.render : null,
       }
     : null;
-  return { id, name, description, css, cover };
+  return { id, name, description, css, replaceDefaultCss, cover };
 }
 
 export function resolveTemplate(templateOrId, customTemplates = []) {

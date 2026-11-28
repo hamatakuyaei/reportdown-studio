@@ -229,11 +229,12 @@ const saveTemplateState = () => {
   try {
     localStorage.setItem(templateStorageKey, JSON.stringify({
       activeTemplateId,
-      customTemplates: customTemplates.map(({ id, name, description, css, cover }) => ({
+      customTemplates: customTemplates.map(({ id, name, description, css, replaceDefaultCss, cover }) => ({
         id,
         name,
         description,
         css,
+        replaceDefaultCss: Boolean(replaceDefaultCss),
         cover: cover ? { fields: cover.fields, template: cover.template } : null,
       })),
     }));

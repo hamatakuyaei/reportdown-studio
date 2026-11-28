@@ -107,6 +107,9 @@ export async function layOutReport(html, staging, preview, isCurrent) {
   const initial = makePage(1);
   initial.content.innerHTML = html;
   const templateStyles = [...initial.content.querySelectorAll(':scope > style.rd-template-style')];
+  if (templateStyles.some((style) => style.dataset.replaceCss === 'true')) {
+    layout.dataset.replaceCss = 'true';
+  }
   layout.prepend(...templateStyles);
   const cover = initial.content.querySelector(':scope > .rd-cover');
   if (cover) cover.remove();

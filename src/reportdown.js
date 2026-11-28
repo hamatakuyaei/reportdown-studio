@@ -360,8 +360,9 @@ export function renderReport(document, options = {}) {
       ...(token.attrs ?? []), ['data-source-start', String(token.map[0] + 1)], ['data-source-end', String(token.map[1])],
     ] });
   }) : document.tokens;
-  const style = options.includeStyle !== false && template.css
-    ? `<style class="rd-template-style">${template.css.replace(/<\/style/gi, '<\\/style')}</style>\n`
+  const replaceAttr = template.replaceDefaultCss ? ' data-replace-css="true"' : '';
+  const style = options.includeStyle !== false && (template.css || template.replaceDefaultCss)
+    ? `<style class="rd-template-style"${replaceAttr}>${template.css.replace(/<\/style/gi, '<\\/style')}</style>\n`
     : '';
   const coverAttrs = document.cover ? sourceRange(document.cover.startLine, document.cover.endLine, env) : '';
   const cover = renderCoverHtml(document.cover, template, escape, coverAttrs);

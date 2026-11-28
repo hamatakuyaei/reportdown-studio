@@ -327,6 +327,7 @@ test('==cover== block parses metadata and renders with default or custom templat
   const customTemplate = parseTemplateDefinition({
     id: 'lab',
     name: '研究室',
+    replaceDefaultCss: true,
     css: '.rd-layout .rd-content { font-size: 10pt; }',
     cover: {
       fields: ['タイトル', '氏名'],
@@ -334,7 +335,7 @@ test('==cover== block parses metadata and renders with default or custom templat
     },
   });
   const customHtml = renderReport(doc, { template: customTemplate });
-  assert.match(customHtml, /<style class="rd-template-style">\.rd-layout \.rd-content \{ font-size: 10pt; \}<\/style>/);
+  assert.match(customHtml, /<style class="rd-template-style" data-replace-css="true">\.rd-layout \.rd-content \{ font-size: 10pt; \}<\/style>/);
   assert.match(customHtml, /<section class="custom-cover"><h1>回路実験<\/h1><p>山田 太郎<\/p><\/section>/);
 });
 
