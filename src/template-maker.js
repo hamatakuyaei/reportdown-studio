@@ -2,6 +2,13 @@ import 'katex/dist/katex.min.css';
 import './studio.css';
 import './paper.css';
 import './template-maker.css';
+import { basicSetup, EditorView } from 'codemirror';
+import { EditorState } from '@codemirror/state';
+import { keymap } from '@codemirror/view';
+import { indentWithTab } from '@codemirror/commands';
+import { css as cssLang } from '@codemirror/lang-css';
+import { html as htmlLang } from '@codemirror/lang-html';
+import { oneDark } from '@codemirror/theme-one-dark';
 import { parseReport, renderReport } from './reportdown.js';
 import { layOutReport } from './layout.js';
 import { builtinTemplates, defaultPaperCss, parseTemplateDefinition } from './templates.js';
@@ -151,7 +158,7 @@ document.querySelector('#template-maker-app').innerHTML = `
         </div>
         <div id="tm-panel-cover">
           <div id="tm-field-chips" class="tm-chips"></div>
-          <textarea id="tm-cover-html" class="tm-textarea" spellcheck="false" placeholder="空欄の場合は表紙項目から自動レイアウトされます。"></textarea>
+          <div id="tm-cover-editor" class="tm-cm-editor"></div>
           <p class="tm-hint">上の項目チップをクリックすると <code>{{項目名}}</code> をカーソル位置に挿入できます。空欄にすると自動表紙レイアウトが使われます。</p>
         </div>
         <div id="tm-panel-css" hidden>
@@ -163,7 +170,7 @@ document.querySelector('#template-maker-app').innerHTML = `
             <button id="tm-load-default-css" type="button" class="quiet">規定の CSS を読込</button>
           </div>
           <div id="tm-css-chips" class="tm-chips"></div>
-          <textarea id="tm-css" class="tm-textarea" spellcheck="false" placeholder=".rd-layout .rd-content { ... }"></textarea>
+          <div id="tm-css-editor" class="tm-cm-editor"></div>
           <p class="tm-hint"><code>.rd-layout</code> や <code>.rd-content</code>、<code>.rd-cover</code> 配下にスタイルを記述してください。新しいクラス（例: <code>.rd-layout .note</code>）を定義して本文の HTML タグから使うこともできます。</p>
         </div>
         <div id="tm-panel-json" hidden>
@@ -192,6 +199,86 @@ const staging = byId('staging');
 let state = structuredClone(blankPreset);
 let renderGeneration = 0;
 let renderTimer = null;
+let suppressEditorChange = false;
+
+const vsCodeTheme = EditorView.theme({
+  '&': {
+    backgroundColor: '#1e1e1e',
+    color: '#d4d4d4',
+    fontSize: '13px',
+    fontFamily: '"Cascadia Code", "Fira Code", Consolas, ui-monospace, monospace',
+  },
+  '.cm-content': {
+    caretColor: '#aeafad',
+    padding: '8px 0',
+  },
+  '.cm-gutters': {
+    backgroundColor: '#1e1e1e',
+    color: '#858585',
+    borderRight: '1px solid #2d2d2d',
+  },
+  '.cm-activeLineGutter': {
+    backgroundColor: '#2a2d2e',
+    color: '#c6c6c6',
+  },
+  '.cm-activeLine': {
+    backgroundColor: '#2a2d2e80',
+  },
+  '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection': {
+    backgroundColor: '#264f78',
+  },
+  '.cm-scroller': {
+    overflow: 'auto',
+    minHeight: '260px',
+    maxHeight: '440px',
+  },
+}, { dark: true });
+
+function createCodeEditor(parent, languageExtension) {
+  return new EditorView({
+    parent,
+    state: EditorState.create({
+      doc: '',
+      extensions: [
+        basicSetup,
+        keymap.of([indentWithTab]),
+        languageExtension,
+        oneDark,
+        vsCodeTheme,
+        EditorView.updateListener.of((update) => {
+          if (!suppressEditorChange && update.docChanged) {
+            schedulePreview();
+          }
+        }),
+      ],
+    }),
+  });
+}
+
+const coverEditor = createCodeEditor(byId('tm-cover-editor'), htmlLang());
+const cssEditor = createCodeEditor(byId('tm-css-editor'), cssLang());
+
+function setEditorValue(editor, text) {
+  const current = editor.state.doc.toString();
+  if (current === text) return;
+  suppressEditorChange = true;
+  try {
+    editor.dispatch({
+      changes: { from: 0, to: current.length, insert: text },
+    });
+  } finally {
+    suppressEditorChange = false;
+  }
+}
+
+function insertAtEditorCursor(editor, text) {
+  const { from, to } = editor.state.selection.main;
+  editor.dispatch({
+    changes: { from, to, insert: text },
+    selection: { anchor: from + text.length },
+  });
+  editor.focus();
+}
 
 function setStatus(message) {
   byId('tm-status').textContent = message;
@@ -202,23 +289,13 @@ function setStatus(message) {
   }
 }
 
-function insertAtCursor(textarea, text) {
-  const start = textarea.selectionStart ?? textarea.value.length;
-  const end = textarea.selectionEnd ?? textarea.value.length;
-  textarea.value = textarea.value.slice(0, start) + text + textarea.value.slice(end);
-  const next = start + text.length;
-  textarea.focus();
-  textarea.setSelectionRange(next, next);
-  textarea.dispatchEvent(new Event('input'));
-}
-
 function buildTemplateObject() {
   const id = byId('tm-id').value.trim() || 'custom-template';
   const name = byId('tm-name').value.trim() || id;
   const description = byId('tm-desc').value.trim();
-  const css = byId('tm-css').value;
+  const css = cssEditor.state.doc.toString();
   const replaceDefaultCss = byId('tm-replace-css').checked;
-  const coverHtml = byId('tm-cover-html').value.trim();
+  const coverHtml = coverEditor.state.doc.toString().trim();
   const fields = state.cover.fields
     .map((field) => ({ key: field.key.trim(), defaultValue: field.defaultValue }))
     .filter((field) => field.key);
@@ -243,7 +320,7 @@ function renderFieldChips() {
     btn.type = 'button';
     btn.className = 'tm-chip';
     btn.textContent = `{{${key}}}`;
-    btn.addEventListener('click', () => insertAtCursor(byId('tm-cover-html'), `{{${key}}}`));
+    btn.addEventListener('click', () => insertAtEditorCursor(coverEditor, `{{${key}}}`));
     return btn;
   }));
 }
@@ -341,8 +418,8 @@ function loadTemplateIntoForm(tpl) {
   byId('tm-name').value = state.name;
   byId('tm-desc').value = state.description;
   byId('tm-replace-css').checked = state.replaceDefaultCss;
-  byId('tm-css').value = state.css;
-  byId('tm-cover-html').value = state.cover.template;
+  setEditorValue(cssEditor, state.css);
+  setEditorValue(coverEditor, state.cover.template);
   renderFieldsList();
   schedulePreview(true);
 }
@@ -375,16 +452,16 @@ byId('tm-css-chips').replaceChildren(...cssSnippets.map((snippet) => {
   btn.type = 'button';
   btn.className = 'tm-chip';
   btn.textContent = `+ ${snippet.label}`;
-  btn.addEventListener('click', () => insertAtCursor(byId('tm-css'), snippet.code));
+  btn.addEventListener('click', () => insertAtEditorCursor(cssEditor, snippet.code));
   return btn;
 }));
 
-for (const id of ['tm-id', 'tm-name', 'tm-desc', 'tm-css', 'tm-cover-html']) {
+for (const id of ['tm-id', 'tm-name', 'tm-desc']) {
   byId(id).addEventListener('input', () => schedulePreview());
 }
 byId('tm-replace-css').addEventListener('change', () => schedulePreview(true));
 byId('tm-load-default-css').addEventListener('click', () => {
-  byId('tm-css').value = defaultPaperCss;
+  setEditorValue(cssEditor, defaultPaperCss);
   byId('tm-replace-css').checked = true;
   schedulePreview(true);
   setStatus('規定の CSS を読み込みました（編集してそのまま反映できます）');
