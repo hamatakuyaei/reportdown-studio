@@ -222,14 +222,20 @@
 }
 
 .tm-cm-editor {
-  border: 1px solid #2d2d2d;
-  border-radius: 8px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
   overflow: hidden;
-  background: #1e1e1e;
+  background: #fff;
 }
 
 .tm-cm-editor .cm-editor {
-  outline: none;
+  height: auto;
+}
+
+.tm-cm-editor .cm-scroller {
+  min-height: 260px;
+  max-height: 440px;
+  line-height: 1.6;
 }
 
 .tm-hint {

@@ -8,7 +8,6 @@ import { keymap } from '@codemirror/view';
 import { indentWithTab } from '@codemirror/commands';
 import { css as cssLang } from '@codemirror/lang-css';
 import { html as htmlLang } from '@codemirror/lang-html';
-import { oneDark } from '@codemirror/theme-one-dark';
 import { parseReport, renderReport } from './reportdown.js';
 import { layOutReport } from './layout.js';
 import { builtinTemplates, defaultPaperCss, parseTemplateDefinition } from './templates.js';
@@ -201,39 +200,6 @@ let renderGeneration = 0;
 let renderTimer = null;
 let suppressEditorChange = false;
 
-const vsCodeTheme = EditorView.theme({
-  '&': {
-    backgroundColor: '#1e1e1e',
-    color: '#d4d4d4',
-    fontSize: '13px',
-    fontFamily: '"Cascadia Code", "Fira Code", Consolas, ui-monospace, monospace',
-  },
-  '.cm-content': {
-    caretColor: '#aeafad',
-    padding: '8px 0',
-  },
-  '.cm-gutters': {
-    backgroundColor: '#1e1e1e',
-    color: '#858585',
-    borderRight: '1px solid #2d2d2d',
-  },
-  '.cm-activeLineGutter': {
-    backgroundColor: '#2a2d2e',
-    color: '#c6c6c6',
-  },
-  '.cm-activeLine': {
-    backgroundColor: '#2a2d2e80',
-  },
-  '&.cm-focused .cm-selectionBackground, .cm-selectionBackground, ::selection': {
-    backgroundColor: '#264f78',
-  },
-  '.cm-scroller': {
-    overflow: 'auto',
-    minHeight: '260px',
-    maxHeight: '440px',
-  },
-}, { dark: true });
-
 function createCodeEditor(parent, languageExtension) {
   return new EditorView({
     parent,
@@ -243,8 +209,7 @@ function createCodeEditor(parent, languageExtension) {
         basicSetup,
         keymap.of([indentWithTab]),
         languageExtension,
-        oneDark,
-        vsCodeTheme,
+        EditorView.lineWrapping,
         EditorView.updateListener.of((update) => {
           if (!suppressEditorChange && update.docChanged) {
             schedulePreview();
