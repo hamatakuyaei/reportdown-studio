@@ -23,6 +23,7 @@ export default defineConfig({
       input: {
         main: resolve(__dirname, 'index.html'),
         circuitDesigner: resolve(__dirname, 'circuit-designer.html'),
+        templateMaker: resolve(__dirname, 'template-maker.html'),
       },
     },
   },

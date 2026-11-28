@@ -110,7 +110,7 @@ body.resizing * { cursor: col-resize !important; }
 .paper-size { background: var(--accent-soft); color: var(--accent); border-radius: 4px; padding: 2px 5px; font-size: 11px; font-weight: 800; }
 .template-controls { display: flex; align-items: center; gap: 4px; margin-left: auto; }
 .template-select { height: 28px; max-width: 170px; padding: 0 8px; border: 1px solid var(--line); border-radius: 6px; background: #fff; color: var(--ink); font: inherit; font-size: 12px; }
-.template-controls .quiet { min-height: 28px; padding: 3px 8px; font-size: 12px; border: 1px solid var(--line); }
+.template-controls .quiet { min-height: 28px; padding: 3px 8px; font-size: 12px; border: 1px solid var(--line); text-decoration: none; color: inherit; }
 .editor-toolbar { display: flex; align-items: center; gap: 3px; min-height: 42px; padding: 4px 10px; background: #f8faff; border-bottom: 1px solid var(--line); position: relative; z-index: 2; }
 .tool { min-width: 33px; min-height: 31px; padding: 3px 7px; color: #334768; }
 .tool > svg { width: 16px; height: 16px; }

@@ -150,6 +150,7 @@ document.querySelector('#app').innerHTML = `
         <div class="template-controls">
           <select id="template-select" class="template-select" aria-label="テンプレートを選択"></select>
           <button id="load-template" class="quiet" title="テンプレート (.json) を読み込む">読込</button>
+          <a class="quiet" href="./template-maker.html" target="_blank" rel="noopener noreferrer" title="テンプレートメーカーを別ページで開く">作成</a>
         </div>
         <div class="page-meta"><span class="paper-size">A4</span><span id="page-count"></span></div>
       </div>
