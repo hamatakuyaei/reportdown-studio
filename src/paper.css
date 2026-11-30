@@ -52,11 +52,12 @@
   .rd-layout:not([data-replace-css="true"]) .rd-content pre { margin: 1em 0; padding: 8px; background: #f4f5f7; font-size: 9pt; white-space: pre-wrap; }
   .rd-layout:not([data-replace-css="true"]) .rd-content img { max-width: 100%; height: auto; }
   .rd-layout:not([data-replace-css="true"]) .rd-content :is(.rd-figure, .rd-table, .rd-equation) { text-align: center; margin: 1lh 0; }
+  .rd-layout:not([data-replace-css="true"]) .rd-content .rd-table { margin: var(--rd-table-margin, 1lh 0); }
   .rd-layout:not([data-replace-css="true"]) .rd-content figcaption, .rd-layout:not([data-replace-css="true"]) .rd-content .rd-table-caption { text-align: center; font-size: 10pt; }
   .rd-layout:not([data-replace-css="true"]) .rd-content figcaption { margin-top: .45em; }
   .rd-layout:not([data-replace-css="true"]) .rd-content .rd-table-caption { margin-bottom: .45em; }
   .rd-layout:not([data-replace-css="true"]) .rd-content table { border-collapse: collapse; margin: 0 auto; font-size: 10.5pt; max-width: 100%; }
-  .rd-layout:not([data-replace-css="true"]) .rd-content :is(th, td) { border: .4pt solid #555; padding: .22em .85em; }
+  .rd-layout:not([data-replace-css="true"]) .rd-content :is(th, td) { border: .4pt solid #555; padding: var(--rd-table-pad, .22em .85em); }
   .rd-layout:not([data-replace-css="true"]) .rd-content th { font-weight: 700; }
   .rd-layout:not([data-replace-css="true"]) .rd-content ul, .rd-layout:not([data-replace-css="true"]) .rd-content ol { padding-left: 1.9em; }
   .rd-layout:not([data-replace-css="true"]) .rd-content :is(.rd-numbered-list, .rd-bibliography) { padding-left: 3em; }

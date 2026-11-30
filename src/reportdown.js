@@ -343,7 +343,12 @@ md.renderer.rules.rd_table = (tokens, index, _options, env) => {
     const align = cell.alignment ? ` class="rd-align-${cell.alignment}"` : '';
     return `<${tag}${span}${align}>${inline(cell.tokens, env)}</${tag}>`;
   }).join('')}</tr>`);
-  return `<div class="rd-table" id="${target.anchor}"${tokenRange(tokens[index], env)}>${caption('div', target, env, 'rd-table-caption')}<table><tbody>${rows.join('')}</tbody></table></div>\n`;
+  const styleVars = [
+    target.padding ? `--rd-table-pad:${escape(target.padding)}` : '',
+    target.margin ? `--rd-table-margin:${escape(target.margin)}` : '',
+  ].filter(Boolean).join(';');
+  const styleAttr = styleVars ? ` style="${styleVars}"` : '';
+  return `<div class="rd-table" id="${target.anchor}"${styleAttr}${tokenRange(tokens[index], env)}>${caption('div', target, env, 'rd-table-caption')}<table><tbody>${rows.join('')}</tbody></table></div>\n`;
 };
 
 md.renderer.rules.rd_equation = (tokens, index, _options, env) => {

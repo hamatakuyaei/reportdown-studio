@@ -35,6 +35,53 @@ function withIdentifier(text, kind) {
   return { text: text.trim() };
 }
 
+function normalizeCssLengths(value) {
+  const parts = String(value ?? '').trim().split(/\s+/u).filter(Boolean);
+  if (!parts.length || parts.length > 4) return null;
+  const normalized = [];
+  for (const part of parts) {
+    if (/^\d+(?:\.\d+)?$/u.test(part)) normalized.push(part === '0' ? '0' : `${part}px`);
+    else if (/^\d+(?:\.\d+)?(?:px|pt|em|rem|mm|cm|%)$/iu.test(part)) normalized.push(part.toLowerCase());
+    else return null;
+  }
+  return normalized.join(' ');
+}
+
+function parseTableMeta(text, warn) {
+  let rest = String(text ?? '').trim();
+  const result = { text: rest, id: undefined, padding: undefined, margin: undefined };
+  while (true) {
+    const block = /\s*\{([^{}]+)\}\s*$/u.exec(rest);
+    if (!block) break;
+    const body = block[1].trim();
+    let matched = false;
+    const nextAttrs = {};
+    const idOnly = /^(tbl|t)\s*[:：]\s*([^\s]+)$/u.exec(body);
+    if (idOnly) {
+      result.id ??= idOnly[2];
+      matched = true;
+    } else {
+      const tokens = body.replace(/(tbl|t)\s*[:：]\s*([^\s]+)/gu, (_, _k, id) => {
+        result.id ??= id;
+        matched = true;
+        return '';
+      });
+      for (const attr of tokens.matchAll(/(pad|padding|margin)\s*=\s*([^}]+?)(?=\s+(?:pad|padding|margin|tbl|t)\s*[:=]|$)/giu)) {
+        matched = true;
+        const key = attr[1].toLowerCase() === 'margin' ? 'margin' : 'padding';
+        const valid = normalizeCssLengths(attr[2]);
+        if (valid) nextAttrs[key] = valid;
+        else warn?.(`表の余白指定「${attr[2].trim()}」の形式が正しくありません。`);
+      }
+    }
+    if (!matched) break;
+    Object.assign(result, nextAttrs);
+    rest = rest.slice(0, block.index).trim();
+  }
+  result.text = rest;
+  return result;
+}
+
 function image(text, md) {
   const { text: body, id } = withIdentifier(text, 'fig');
   const match = imagePattern.exec(body);
@@ -151,7 +198,18 @@ export function blocks(md) {
     };
     const table = (next, rows, alignment, caption, idLine, format = 'pipe') => {
       if (silent) return true;
-      return emit('rd_table', next, { ...caption, caption: caption.text, kind: 'tbl', idLine, format, alignment, rawRows: rows, rows: layoutTable(rows, alignment, warn) });
+      return emit('rd_table', next, {
+        ...caption,
+        caption: caption.text,
+        padding: caption.padding ?? null,
+        margin: caption.margin ?? null,
+        kind: 'tbl',
+        idLine,
+        format,
+        alignment,
+        rawRows: rows,
+        rows: layoutTable(rows, alignment, warn),
+      });
     };
     const skipBlank = (index) => {
       while (index < end && state.isEmpty(index)) index++;
@@ -221,7 +279,7 @@ export function blocks(md) {
       }
       const { rows, quoted } = delimitedRows(content, fence[2] === 'tsv' ? '\t' : ',');
       if (quoted) warn('区切り表の引用符が閉じられていません。');
-      return table(after, rows, [], withIdentifier(fence[3] ?? '', 'tbl'), start, fence[2]);
+      return table(after, rows, [], parseTableMeta(fence[3] ?? '', warn), start, fence[2]);
     }
 
     if (first === '$$' || /^\$\$.+\$\$(?:\s*\{.*\})?$/u.test(first)) {
@@ -291,15 +349,17 @@ export function blocks(md) {
     let next = start;
     if (tableCaption(caption)) {
       idLine = start;
-      tableLabel = withIdentifier(caption[2], 'tbl');
+      tableLabel = parseTableMeta(caption[2], warn);
       next = skipBlank(start + 1);
     }
     const tableStart = next;
     while (next < end && !/^(?:#{1,6}\s|>|[-*+]\s|\d+[.)]\s|`{3,}|~{3,})/.test(line(next))) {
-      const row = next === tableStart && idLine === null ? withIdentifier(line(next), 'tbl') : { text: line(next) };
+      const row = next === tableStart && idLine === null ? parseTableMeta(line(next), warn) : { text: line(next) };
       const cells = pipeCells(row.text);
       if (!cells) break;
       if (row.id) tableLabel.id = row.id;
+      if (row.padding) tableLabel.padding ??= row.padding;
+      if (row.margin) tableLabel.margin ??= row.margin;
       rows.push(cells);
       next++;
     }
@@ -315,7 +375,13 @@ export function blocks(md) {
       const afterCaption = afterTable < end && captionPattern.exec(line(afterTable));
       if (tableCaption(afterCaption)) {
         idLine = afterTable;
-        tableLabel = withIdentifier(afterCaption[2], 'tbl');
+        const parsedAfter = parseTableMeta(afterCaption[2], warn);
+        tableLabel = {
+          ...parsedAfter,
+          id: parsedAfter.id ?? tableLabel.id,
+          padding: parsedAfter.padding ?? tableLabel.padding,
+          margin: parsedAfter.margin ?? tableLabel.margin,
+        };
         next = afterTable + 1;
       } else {
         idLine = tableStart;

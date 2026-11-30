@@ -141,6 +141,7 @@ body.resizing * { cursor: col-resize !important; }
 .table-meta-bar label { display: inline-flex; align-items: center; gap: 6px; font-weight: 600; color: var(--subtle); }
 .table-meta-caption { flex: 1; min-width: 140px; }
 .table-meta-caption input { width: 100%; }
+.table-meta-padding input { width: 130px; }
 .table-meta-bar input, .table-meta-bar select {
   min-width: 0; padding: 4px 8px; border: 1px solid #c3cede; border-radius: 5px; background: #fff; font: inherit; font-size: 12.5px;
 }

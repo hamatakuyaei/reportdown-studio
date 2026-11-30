@@ -105,6 +105,7 @@ document.querySelector('#app').innerHTML = `
         <div class="table-meta-bar">
           <span id="table-selection-badge" class="sheet-badge" title="選択中のセル範囲">A1</span>
           <label class="table-meta-caption">表題<input id="table-caption-input" type="text" placeholder="例: 測定結果" spellcheck="false"></label>
+          <label class="table-meta-padding">余白<input id="table-padding-input" type="text" placeholder="既定 (.22em .85em)" spellcheck="false"></label>
           <label>形式<select id="table-format-select"><option value="pipe">パイプ表</option><option value="csv">CSV</option><option value="tsv">TSV</option></select></label>
         </div>
         <div class="table-toolbar">
@@ -1800,15 +1801,22 @@ function cloneTableData(token) {
     format: meta.format || 'pipe',
     caption: meta.caption || '',
     id: meta.id && !meta.id.startsWith('rd-') ? meta.id : '',
+    padding: meta.padding || '',
+    margin: meta.margin || '',
     alignment,
     grid,
   };
 }
 
-function serializeTable({ format, caption, id, alignment, grid }) {
+function serializeTable({ format, caption, id, padding, margin, alignment, grid }) {
   const rawRows = gridToRawRows(grid);
   const cols = grid[0].length;
-  const captionPart = [caption.trim(), id ? `{tbl:${id}}` : ''].filter(Boolean).join(' ');
+  const attrs = [
+    id ? `tbl:${id}` : '',
+    padding?.trim() ? `pad=${padding.trim()}` : '',
+    margin?.trim() ? `margin=${margin.trim()}` : '',
+  ].filter(Boolean).join(' ');
+  const captionPart = [caption.trim(), attrs ? `{${attrs}}` : ''].filter(Boolean).join(' ');
   if (format === 'csv' || format === 'tsv') {
     const delimiter = format === 'tsv' ? '\t' : ',';
     const header = `\`\`\`${format}${captionPart ? `: ${captionPart}` : ''}`;
@@ -2035,6 +2043,8 @@ function syncSpreadsheetToDoc() {
     format: byId('table-format-select').value || current.format,
     caption: byId('table-caption-input').value,
     id: current.id,
+    padding: current.padding,
+    margin: current.margin,
     alignment,
     grid,
   };
@@ -2047,6 +2057,7 @@ function renderTableEditor(doc = model) {
   const selector = byId('table-selector');
   const wrap = byId('table-sheet-wrap');
   const captionInput = byId('table-caption-input');
+  const paddingInput = byId('table-padding-input');
   const formatSelect = byId('table-format-select');
   const hasTable = tables.length > 0;
 
@@ -2055,12 +2066,14 @@ function renderTableEditor(doc = model) {
   }
   selector.disabled = !hasTable;
   captionInput.disabled = !hasTable;
+  paddingInput.disabled = !hasTable;
   formatSelect.disabled = !hasTable;
 
   if (!hasTable) {
     destroyTableSheet();
     tableColumnAlignment = [];
     captionInput.value = '';
+    paddingInput.value = '';
     byId('table-selection-badge').textContent = '-';
     updateAlignButtons('', '');
     wrap.replaceChildren();
@@ -2089,6 +2102,7 @@ function renderTableEditor(doc = model) {
   selEndC = Math.max(0, Math.min(selEndC, cols - 1));
 
   captionInput.value = data.caption;
+  if (document.activeElement !== paddingInput) paddingInput.value = data.padding;
   formatSelect.value = data.format;
 
   const mergeCells = {};
@@ -2600,8 +2614,18 @@ byId('table-caption-input').addEventListener('input', (event) => {
   const data = cloneTableData(token);
   data.caption = event.target.value;
   applyTableEdit(token, data, false);
-  const minRows = data.format === 'pipe' && !data.caption.trim() && !data.id ? 2 : 1;
+  const minRows = data.format === 'pipe' && !data.caption.trim() && !data.id && !data.padding && !data.margin ? 2 : 1;
   byId('table-del-row').disabled = data.grid.length <= minRows;
+});
+
+byId('table-padding-input').addEventListener('input', (event) => {
+  const token = getTableTokens()[selectedTableIndex];
+  if (!token) return;
+  const raw = event.target.value.trim();
+  if (raw && !/^\d+(?:\.\d+)?(?:px|pt|em|rem|mm|cm|%)?(?:\s+\d+(?:\.\d+)?(?:px|pt|em|rem|mm|cm|%)?){0,3}$/iu.test(raw)) return;
+  const data = cloneTableData(token);
+  data.padding = raw;
+  applyTableEdit(token, data, false);
 });
 
 byId('table-format-select').addEventListener('change', (event) => {

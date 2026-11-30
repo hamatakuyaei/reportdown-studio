@@ -31,11 +31,12 @@ export const defaultPaperCss = `
 .rd-layout .rd-content pre { margin: 1em 0; padding: 8px; background: #f4f5f7; font-size: 9pt; white-space: pre-wrap; }
 .rd-layout .rd-content img { max-width: 100%; height: auto; }
 .rd-layout .rd-content :is(.rd-figure, .rd-table, .rd-equation) { text-align: center; margin: 1lh 0; }
+.rd-layout .rd-content .rd-table { margin: var(--rd-table-margin, 1lh 0); }
 .rd-layout .rd-content figcaption, .rd-layout .rd-content .rd-table-caption { text-align: center; font-size: 10pt; }
 .rd-layout .rd-content figcaption { margin-top: .45em; }
 .rd-layout .rd-content .rd-table-caption { margin-bottom: .45em; }
 .rd-layout .rd-content table { border-collapse: collapse; margin: 0 auto; font-size: 10.5pt; max-width: 100%; }
-.rd-layout .rd-content :is(th, td) { border: .4pt solid #555; padding: .22em .85em; }
+.rd-layout .rd-content :is(th, td) { border: .4pt solid #555; padding: var(--rd-table-pad, .22em .85em); }
 .rd-layout .rd-content th { font-weight: 700; }
 .rd-layout .rd-content ul, .rd-layout .rd-content ol { padding-left: 1.9em; }
 .rd-layout .rd-content :is(.rd-numbered-list, .rd-bibliography) { padding-left: 3em; }

@@ -357,3 +357,27 @@ test('applyCoverFieldsToSource inserts cover block and appends only missing temp
   assert.match(updated.source, /氏名: 未設定/);
   assert.match(updated.source, /実験日: 2026-11-27\n===/);
 });
+
+test('table padding and margin attributes render as CSS variables and reject invalid values', () => {
+  const doc = parseReport([
+    '# 表',
+    '',
+    '項目 | 値',
+    'A | 1',
+    'tbl: 測定表 {tbl:meas pad=0.15em 0.5em margin=4mm 0}',
+    '',
+    '```csv: コンパクト {pad=4 8}',
+    'X,Y',
+    '1,2',
+    '```',
+    '',
+    '項目 | 値',
+    'B | 2',
+    'tbl: 不正 {pad=10px;color:red}',
+  ].join('\n'));
+  const html = renderReport(doc);
+  assert.match(html, /id="rd-tbl-1" style="--rd-table-pad:0\.15em 0\.5em;--rd-table-margin:4mm 0"/);
+  assert.match(html, /id="rd-tbl-2" style="--rd-table-pad:4px 8px"/);
+  assert.doesNotMatch(html, /color:red/);
+  assert.match(doc.diagnostics[0].message, /表の余白指定/);
+});
