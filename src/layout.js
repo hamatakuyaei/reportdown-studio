@@ -169,9 +169,37 @@ export async function layOutReport(html, staging, preview, isCurrent) {
       page.sheet.remove();
       count--;
     }
+    syncPrintPageStyle(layout);
     preview.replaceChildren(layout);
     return { pages: count, issues };
   } finally {
     if (layout.parentNode === staging) layout.remove();
   }
+}
+
+function syncPrintPageStyle(layout) {
+  if (typeof document === 'undefined' || !document.head) return;
+  const coverSheet = layout.querySelector('.rd-cover-sheet');
+  const bodySheet = [...layout.querySelectorAll('.rd-sheet')].find((sheet) => !sheet.classList.contains('rd-cover-sheet')) ?? coverSheet;
+  if (!bodySheet) return;
+  const layoutStyle = getComputedStyle(layout);
+  const paperWidth = layoutStyle.getPropertyValue('--paper-width').trim() || '210mm';
+  const paperHeight = layoutStyle.getPropertyValue('--paper-height').trim() || '297mm';
+  const bodyStyle = getComputedStyle(bodySheet);
+  const bodyMargin = `${bodyStyle.paddingTop} ${bodyStyle.paddingRight} ${bodyStyle.paddingBottom} ${bodyStyle.paddingLeft}`;
+  const rules = [
+    `@page { size: ${paperWidth} ${paperHeight}; margin: ${bodyMargin}; @top-right { content: counter(page); font: 9pt serif; } }`,
+  ];
+  if (coverSheet) {
+    const coverStyle = getComputedStyle(coverSheet);
+    const coverMargin = `${coverStyle.paddingTop} ${coverStyle.paddingRight} ${coverStyle.paddingBottom} ${coverStyle.paddingLeft}`;
+    rules.push(`@page :first { margin: ${coverMargin}; @top-right { content: none; } }`);
+  }
+  let styleEl = document.getElementById('rd-print-page-style');
+  if (!styleEl) {
+    styleEl = document.createElement('style');
+    styleEl.id = 'rd-print-page-style';
+    document.head.append(styleEl);
+  }
+  styleEl.textContent = rules.join('\n');
 }
