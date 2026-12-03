@@ -381,3 +381,8 @@ test('table padding and margin attributes render as CSS variables and reject inv
   assert.doesNotMatch(html, /color:red/);
   assert.match(doc.diagnostics[0].message, /表の余白指定/);
 });
+
+test('inline math renders with leading and trailing half-width spaces', () => {
+  const html = renderReport(parseReport('抵抗`R`と電流$I$の関係。'));
+  assert.match(html, /抵抗 <span class="katex">[\s\S]*?<\/span> と電流 <span class="katex">[\s\S]*?<\/span> の関係。/);
+});

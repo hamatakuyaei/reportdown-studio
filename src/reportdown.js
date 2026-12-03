@@ -294,7 +294,7 @@ md.renderer.rules.rd_citation_definition = blank;
 md.renderer.rules.rd_list_reset = blank;
 md.renderer.rules.rd_page_break = () => '<div class="rd-page-break" aria-label="改ページ"></div>\n';
 md.renderer.rules.rd_inline_break = () => '<span class="rd-page-break" aria-label="改ページ"></span>';
-md.renderer.rules.rd_math = (tokens, index) => math(tokens[index].content, false);
+md.renderer.rules.rd_math = (tokens, index) => ` ${math(tokens[index].content, false)} `;
 md.renderer.rules.rd_number = (tokens, index) => escape(tokens[index].content);
 md.renderer.rules.rd_reference = (tokens, index) => {
   const { target, raw, insideLink } = tokens[index].meta;
