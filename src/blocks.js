@@ -82,13 +82,44 @@ function parseTableMeta(text, warn) {
   return result;
 }
 
+function parseFigureMeta(text) {
+  let rest = String(text ?? '').trim();
+  const result = { text: rest, id: undefined, invert: false };
+  while (true) {
+    const block = /\s*\{([^{}]+)\}\s*$/u.exec(rest);
+    if (!block) break;
+    const body = block[1].trim();
+    let matched = false;
+    let nextId = result.id;
+    let nextInvert = result.invert;
+    const tokens = body.replace(/(fig|f)\s*[:：]\s*([^\s]+)/gu, (_, _k, id) => {
+      nextId ??= id;
+      matched = true;
+      return '';
+    });
+    const parts = tokens.trim().split(/\s+/u).filter(Boolean);
+    if (parts.length && parts.every((part) => /^invert$/iu.test(part))) {
+      nextInvert = true;
+      matched = true;
+    } else if (parts.length) {
+      matched = false;
+    }
+    if (!matched) break;
+    result.id = nextId;
+    result.invert = nextInvert;
+    rest = rest.slice(0, block.index).trim();
+  }
+  result.text = rest;
+  return result;
+}
+
 function image(text, md) {
-  const { text: body, id } = withIdentifier(text, 'fig');
+  const { text: body, id, invert } = parseFigureMeta(text);
   const match = imagePattern.exec(body);
   if (!match) return null;
   const path = md.utils.unescapeAll(match[2].replace(/^<|>$/g, ''));
   const alt = md.utils.unescapeAll(match[1]);
-  return { alt, path, id };
+  return { alt, path, id, invert };
 }
 
 export function pipeCells(line) {
@@ -274,8 +305,8 @@ export function blocks(md) {
       const content = state.getLines(start + 1, next, state.sCount[start], false).replace(/\n$/, '');
       const after = Math.min(next + 1, end);
       if (fence[2] === 'mermaid') {
-        const { text: caption, id } = withIdentifier(fence[3] ?? '', 'fig');
-        return emit('rd_mermaid', after, { kind: caption || id ? 'fig' : null, caption, id, idLine: start, content });
+        const { text: caption, id, invert } = parseFigureMeta(fence[3] ?? '');
+        return emit('rd_mermaid', after, { kind: caption || id ? 'fig' : null, caption, id, invert, idLine: start, content });
       }
       const { rows, quoted } = delimitedRows(content, fence[2] === 'tsv' ? '\t' : ',');
       if (quoted) warn('区切り表の引用符が閉じられていません。');
@@ -332,14 +363,14 @@ export function blocks(md) {
         next++;
       }
       if (images.length) {
-        const { text, id } = withIdentifier(caption[2], 'fig');
-        return emit('rd_figure', next, { kind: 'fig', caption: text, id, idLine: start, images });
+        const { text, id, invert } = parseFigureMeta(caption[2]);
+        return emit('rd_figure', next, { kind: 'fig', caption: text, id, invert, idLine: start, images });
       }
     }
 
     const entry = image(first, md);
     if (entry) {
-      return emit('rd_figure', start + 1, { kind: 'fig', caption: entry.alt, id: entry.id, idLine: start, images: [entry] });
+      return emit('rd_figure', start + 1, { kind: 'fig', caption: entry.alt, id: entry.id, invert: entry.invert, idLine: start, images: [entry] });
     }
 
     const rows = [];

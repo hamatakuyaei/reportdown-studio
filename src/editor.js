@@ -193,6 +193,7 @@ document.querySelector('#app').innerHTML = `
   </dialog>
   <div id="asset-context-menu" class="context-menu" hidden>
     <button id="asset-insert-new">図を新規挿入</button>
+    <button id="asset-insert-inverted">色を反転して挿入</button>
     <button id="asset-duplicate" hidden>複製</button>
     <button id="asset-rename">名前を変更</button>
   </div>
@@ -1562,6 +1563,11 @@ byId('asset-insert-new').onclick = () => {
   const key = contextAssetKey;
   closeAssetContextMenu();
   if (key) insertBlock(figureMarkdownForAsset(key));
+};
+byId('asset-insert-inverted').onclick = () => {
+  const key = contextAssetKey;
+  closeAssetContextMenu();
+  if (key) insertBlock(`${figureMarkdownForAsset(key)} {invert}`);
 };
 
 function splitAssetKey(key) {

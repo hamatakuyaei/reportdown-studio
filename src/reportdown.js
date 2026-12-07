@@ -271,8 +271,9 @@ function safeImage(path, env) {
   return md.validateLink(source) || /^data:image\/(?:avif|webp|bmp|x-icon|svg\+xml);base64,/i.test(source) ? source : '';
 }
 
-function renderImage({ path, alt }, env) {
-  return `<img src="${escape(safeImage(path, env))}" alt="${escape(alt)}" decoding="async">`;
+function renderImage({ path, alt, invert }, env) {
+  const cls = invert ? ' class="rd-invert"' : '';
+  return `<img src="${escape(safeImage(path, env))}" alt="${escape(alt)}"${cls} decoding="async">`;
 }
 
 md.renderer.rules.image = (tokens, index, options, env, renderer) => {
@@ -323,16 +324,21 @@ function caption(tag, target, env, className = '') {
 
 md.renderer.rules.rd_figure = (tokens, index, _options, env) => {
   const target = tokens[index].meta;
-  const images = target.images.map((image) => image.label
-    ? `<div class="rd-subfigure">${renderImage(image, env)}<div>(${image.label}) ${escape(image.alt)}</div></div>`
-    : renderImage(image, env));
-  return `<figure class="rd-figure" id="${target.anchor}"${tokenRange(tokens[index], env)}><div class="rd-images">${images.join('')}</div>${caption('figcaption', target, env)}</figure>\n`;
+  const images = target.images.map((image) => {
+    const entry = target.invert ? { ...image, invert: false } : image;
+    return image.label
+      ? `<div class="rd-subfigure">${renderImage(entry, env)}<div>(${image.label}) ${escape(image.alt)}</div></div>`
+      : renderImage(entry, env);
+  });
+  const cls = target.invert ? 'rd-figure rd-invert' : 'rd-figure';
+  return `<figure class="${cls}" id="${target.anchor}"${tokenRange(tokens[index], env)}><div class="rd-images">${images.join('')}</div>${caption('figcaption', target, env)}</figure>\n`;
 };
 
 md.renderer.rules.rd_mermaid = (tokens, index, _options, env) => {
   const target = tokens[index].meta;
   const id = target.anchor ? ` id="${target.anchor}"` : '';
-  return `<figure class="rd-figure"${id}${tokenRange(tokens[index], env)}><pre class="rd-mermaid">${escape(target.content)}</pre>${target.anchor ? caption('figcaption', target, env) : ''}</figure>\n`;
+  const cls = target.invert ? 'rd-figure rd-invert' : 'rd-figure';
+  return `<figure class="${cls}"${id}${tokenRange(tokens[index], env)}><pre class="rd-mermaid">${escape(target.content)}</pre>${target.anchor ? caption('figcaption', target, env) : ''}</figure>\n`;
 };
 
 md.renderer.rules.rd_table = (tokens, index, _options, env) => {

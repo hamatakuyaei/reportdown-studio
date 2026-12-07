@@ -386,3 +386,26 @@ test('inline math renders with leading and trailing half-width spaces', () => {
   const html = renderReport(parseReport('抵抗`R`と電流$I$の関係。'));
   assert.match(html, /抵抗 <span class="katex">[\s\S]*?<\/span> と電流 <span class="katex">[\s\S]*?<\/span> の関係。/);
 });
+
+test('figures and mermaid diagrams support {invert} color inversion attribute', () => {
+  const doc = parseReport([
+    '# 図',
+    '',
+    '![波形](wave.png) {fig:wave invert}',
+    '',
+    'fig: 比較',
+    '',
+    '(a) ![反転](a.png) {invert}',
+    '(b) ![通常](b.png)',
+    '',
+    '```mermaid: 構成 {invert}',
+    'flowchart LR',
+    '  A --> B',
+    '```',
+  ].join('\n'));
+  const html = renderReport(doc);
+  assert.deepEqual(doc.diagnostics, []);
+  assert.match(html, /<figure class="rd-figure rd-invert" id="rd-fig-1"><div class="rd-images"><img src="wave\.png" alt="波形" decoding="async">/);
+  assert.match(html, /<figure class="rd-figure" id="rd-fig-2">[\s\S]*?<img src="a\.png" alt="反転" class="rd-invert" decoding="async">[\s\S]*?<img src="b\.png" alt="通常" decoding="async">/);
+  assert.match(html, /<figure class="rd-figure rd-invert" id="rd-fig-3"><pre class="rd-mermaid">/);
+});
