@@ -10,6 +10,10 @@
 .rd-align-left { text-align: left; }
 .rd-align-right { text-align: right; }
 .rd-align-center { text-align: center; }
+.rd-layout .rd-content :is(.rd-center, center),
+.rd-layout .rd-content :is(.rd-center, center) p { text-align: center !important; text-indent: 0 !important; }
+.rd-layout .rd-content .rd-table[style*="--rd-table-pad"] :is(th, td) { padding: var(--rd-table-pad) !important; }
+.rd-layout .rd-content .rd-table[style*="--rd-table-margin"] { margin: var(--rd-table-margin) !important; }
 .rd-unresolved, .rd-diagram-error { color: #9a251e; }
 .rd-images { display: flex; align-items: start; justify-content: center; flex-wrap: wrap; gap: 12px; }
 .rd-images img { display: block; margin: auto; max-height: 190mm; object-fit: contain; }
