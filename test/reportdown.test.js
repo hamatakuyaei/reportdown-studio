@@ -409,3 +409,24 @@ test('figures and mermaid diagrams support {invert} color inversion attribute', 
   assert.match(html, /<figure class="rd-figure" id="rd-fig-2">[\s\S]*?<img src="a\.png" alt="反転" class="rd-invert" decoding="async">[\s\S]*?<img src="b\.png" alt="通常" decoding="async">/);
   assert.match(html, /<figure class="rd-figure rd-invert" id="rd-fig-3"><pre class="rd-mermaid">/);
 });
+
+test('single-line and block centering render with rd-center class and keep inline parsing', () => {
+  const doc = parseReport([
+    '# 章',
+    '',
+    '-> **中央見出し** `x` <-',
+    '',
+    '通常の段落 A -> B はそのまま。',
+    '',
+    '==center==',
+    '1行目',
+    '',
+    '2行目',
+    '===',
+  ].join('\n'));
+  const html = renderReport(doc);
+  assert.deepEqual(doc.diagnostics, []);
+  assert.match(html, /<p class="rd-center"><strong>中央見出し<\/strong>\s+<span class="katex">/);
+  assert.match(html, /<p>通常の段落 A -&gt; B はそのまま。<\/p>/);
+  assert.match(html, /<div class="rd-center">\s*<p>1行目<\/p>\s*<p>2行目<\/p>\s*<\/div>/);
+});

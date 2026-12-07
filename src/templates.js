@@ -24,6 +24,8 @@ export const defaultPaperCss = `
 .rd-layout .rd-heading-number { margin-inline-end: .6em; font-variant-numeric: tabular-nums; }
 .rd-layout .rd-content p { margin: 0 0 .65em; text-indent: 1em; }
 .rd-layout .rd-content li > p { text-indent: 0; }
+.rd-layout .rd-content :is(.rd-center, center),
+.rd-layout .rd-content :is(.rd-center, center) p { text-align: center; text-indent: 0; }
 .rd-layout .rd-content a { color: #244395; text-underline-offset: 2px; }
 .rd-layout .rd-content .rd-ref { text-decoration: none; }
 .rd-layout .rd-content .rd-ref:hover { text-decoration: underline; }

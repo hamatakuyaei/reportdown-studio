@@ -289,6 +289,41 @@ export function blocks(md) {
       state.env.cover = cover;
       return emit('rd_cover', Math.min(next + 1, end), cover);
     }
+    if (/^==center==\s*$/u.test(first)) {
+      let next = start + 1;
+      while (next < end && !/^===\s*$/u.test(line(next))) next++;
+      if (!silent && next === end) warn('センタリングブロックの閉じ記号 === がありません。');
+      if (silent) return true;
+      const open = state.push('rd_center_open', 'div', 1);
+      open.block = true;
+      open.attrJoin('class', 'rd-center');
+      open.map = [start, Math.min(next + 1, end)];
+      const oldParent = state.parentType;
+      const oldLineMax = state.lineMax;
+      state.parentType = 'container';
+      state.lineMax = next;
+      state.md.block.tokenize(state, start + 1, next);
+      state.parentType = oldParent;
+      state.lineMax = oldLineMax;
+      const close = state.push('rd_center_close', 'div', -1);
+      close.block = true;
+      state.line = Math.min(next + 1, end);
+      return true;
+    }
+    const centerLine = /^->\s*(.+?)\s*<-\s*$/u.exec(first);
+    if (centerLine) {
+      if (silent) return true;
+      const open = state.push('paragraph_open', 'p', 1);
+      open.attrJoin('class', 'rd-center');
+      open.map = [start, start + 1];
+      const inlineToken = state.push('inline', '', 0);
+      inlineToken.content = centerLine[1].trim();
+      inlineToken.map = [start, start + 1];
+      inlineToken.children = [];
+      state.push('paragraph_close', 'p', -1);
+      state.line = start + 1;
+      return true;
+    }
     if (pageBreak.test(first)) return emit('rd_page_break', start + 1);
     if (listReset.test(first)) return emit('rd_list_reset', start + 1);
 
