@@ -46,8 +46,6 @@
   .rd-layout:not([data-replace-css="true"]) .rd-heading-number { margin-inline-end: .6em; font-variant-numeric: tabular-nums; }
   .rd-layout:not([data-replace-css="true"]) .rd-content p { margin: 0 0 .65em; text-indent: 1em; }
   .rd-layout:not([data-replace-css="true"]) .rd-content li > p { text-indent: 0; }
-  .rd-layout:not([data-replace-css="true"]) .rd-content :is(.rd-center, center),
-  .rd-layout:not([data-replace-css="true"]) .rd-content :is(.rd-center, center) p { text-align: center; text-indent: 0; }
   .rd-layout:not([data-replace-css="true"]) .rd-content a { color: #244395; text-underline-offset: 2px; }
   .rd-layout:not([data-replace-css="true"]) .rd-content .rd-ref { text-decoration: none; }
   .rd-layout:not([data-replace-css="true"]) .rd-content .rd-ref:hover { text-decoration: underline; }
