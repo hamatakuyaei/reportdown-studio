@@ -22,9 +22,11 @@
 .rd-diagram { max-width: 100%; }
 .rd-diagram svg { display: block; width: auto; height: auto; max-width: 100%; max-height: 185mm; margin-inline: auto; }
 .rd-invert img, img.rd-invert, .rd-invert .rd-diagram svg { filter: invert(1) hue-rotate(180deg); }
-.rd-equation { display: grid; grid-template-columns: 3.5em minmax(0, 1fr) 3.5em; align-items: end; }
+.rd-equation { display: grid; grid-template-columns: 3.5em minmax(0, 1fr) 3.5em; align-items: center !important; }
+.rd-equation[data-eq-multiline="true"] { align-items: start !important; }
 .rd-equation-math { grid-column: 2; }
 .rd-equation-number { grid-column: 3; text-align: right; line-height: 1.2; }
+.rd-equation[data-eq-multiline="true"] .rd-equation-number { margin-top: var(--rd-eq-num-y, 0px); }
 .rd-equation .katex-display { margin: 0; }
 .rd-citation { line-height: 0; }
 .rd-cover-sheet .rd-page-number { display: none; }

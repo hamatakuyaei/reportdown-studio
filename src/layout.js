@@ -124,6 +124,7 @@ export async function layOutReport(html, staging, preview, isCurrent) {
     ]);
     await document.fonts.ready;
     if (!isCurrent()) return null;
+    alignEquationNumbers(initial.content);
     splitPageBreaks(initial.content);
     const blocks = groupBlocks(initial.content);
     initial.content.replaceChildren();
@@ -202,4 +203,50 @@ function syncPrintPageStyle(layout) {
     document.head.append(styleEl);
   }
   styleEl.textContent = rules.join('\n');
+}
+
+function alignEquationNumbers(root) {
+  for (const eq of root.querySelectorAll('.rd-equation')) {
+    const num = eq.querySelector('.rd-equation-number');
+    const katexHtml = eq.querySelector('.rd-equation-math .katex-html');
+    if (!num || !katexHtml) continue;
+    const bases = [...katexHtml.querySelectorAll(':scope > .katex-base')];
+    if (bases.length !== 1) continue;
+    const contentNodes = [...bases[0].children].filter((el) => !el.classList.contains('katex-strut'));
+    if (contentNodes.length !== 1) continue;
+    const sole = contentNodes[0];
+    const mtable = sole.classList.contains('mtable')
+      ? sole
+      : sole.classList.contains('mord') && sole.children.length === 1 && sole.firstElementChild?.classList.contains('mtable')
+        ? sole.firstElementChild
+        : null;
+    if (!mtable) continue;
+
+    const columnRows = [...mtable.children]
+      .map((col) => [...col.querySelectorAll(':scope > .vlist-t > .vlist-r:first-child > .vlist > span')])
+      .filter((rows) => rows.length > 1);
+    if (!columnRows.length) continue;
+
+    const rowCount = Math.max(...columnRows.map((rows) => rows.length));
+    const rects = [];
+    for (const rows of columnRows) {
+      const lastRow = rows[rowCount - 1];
+      if (!lastRow) continue;
+      for (const child of lastRow.children) {
+        if (child.classList.contains('pstrut')) continue;
+        const rect = child.getBoundingClientRect();
+        if (rect.height > 0) rects.push(rect);
+      }
+    }
+    if (!rects.length) continue;
+
+    const minTop = Math.min(...rects.map((r) => r.top));
+    const maxBottom = Math.max(...rects.map((r) => r.bottom));
+    const lastRowCenter = (minTop + maxBottom) / 2;
+    const eqRect = eq.getBoundingClientRect();
+    const numRect = num.getBoundingClientRect();
+    const offsetY = Math.max(0, lastRowCenter - eqRect.top - numRect.height / 2);
+    eq.dataset.eqMultiline = 'true';
+    num.style.setProperty('--rd-eq-num-y', `${offsetY.toFixed(2)}px`);
+  }
 }
