@@ -430,3 +430,19 @@ test('single-line and block centering render with rd-center class and keep inlin
   assert.match(html, /<p>通常の段落 A -&gt; B はそのまま。<\/p>/);
   assert.match(html, /<div class="rd-center">\s*<p>1行目<\/p>\s*<p>2行目<\/p>\s*<\/div>/);
 });
+
+test('subfigure captions parse inline math and ReportDown inline syntax', () => {
+  const doc = parseReport([
+    '# 実験',
+    '',
+    'fig: 波形比較',
+    '',
+    '(a) ![`V_{in} = 5 [V]` のとき](a.png)',
+    '(b) ![出力 $V_{out}$](b.png)',
+  ].join('\n'));
+  const html = renderReport(doc);
+  assert.deepEqual(doc.diagnostics, []);
+  assert.equal((html.match(/class="katex"/g) ?? []).length, 2);
+  assert.match(html, /<div>\(a\)\s+<span class="katex">[\s\S]*?<\/span>\s+のとき<\/div>/);
+  assert.match(html, /<div>\(b\) 出力\s+<span class="katex">[\s\S]*?<\/span>\s+<\/div>/);
+});

@@ -177,6 +177,14 @@ function resolveReferences(state) {
       token.meta.captionTokens = parseInline(token.meta.caption);
       resolve(token.meta.captionTokens, line);
     }
+    if (token.type === 'rd_figure') {
+      for (const image of token.meta.images) {
+        if (image.label && image.alt) {
+          image.altTokens = parseInline(image.alt);
+          resolve(image.altTokens, line);
+        }
+      }
+    }
     if (token.type === 'rd_table') {
       for (const row of token.meta.rows) {
         for (const cell of row) {
@@ -327,7 +335,7 @@ md.renderer.rules.rd_figure = (tokens, index, _options, env) => {
   const images = target.images.map((image) => {
     const entry = target.invert ? { ...image, invert: false } : image;
     return image.label
-      ? `<div class="rd-subfigure">${renderImage(entry, env)}<div>(${image.label}) ${escape(image.alt)}</div></div>`
+      ? `<div class="rd-subfigure">${renderImage(entry, env)}<div>(${image.label}) ${image.altTokens ? inline(image.altTokens, env) : escape(image.alt)}</div></div>`
       : renderImage(entry, env);
   });
   const cls = target.invert ? 'rd-figure rd-invert' : 'rd-figure';

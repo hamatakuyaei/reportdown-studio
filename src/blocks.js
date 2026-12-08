@@ -4,7 +4,7 @@ export const kinds = { fig: '図', tbl: '表', eq: '式' };
 export const aliases = { f: 'fig', t: 'tbl', e: 'eq', c: 'cite', 図: 'fig', 表: 'tbl', 式: 'eq' };
 export const canonicalKind = (kind) => aliases[kind] ?? kind;
 
-const imagePattern = /^!\[((?:\\.|[^\]\\])*)\]\(\s*(<[^<>\n]+>|(?:\\.|[^\s()\\]|\([^()]*\))+)(?:\s+"[^"]*")?\s*\)$/u;
+const imagePattern = /^!\[((?:\\.|\[(?:\\.|[^\[\]\\])*\]|[^\[\]\\])*)\]\(\s*(<[^<>\n]+>|(?:\\.|[^\s()\\]|\([^()]*\))+)(?:\s+"[^"]*")?\s*\)$/u;
 const captionPattern = /^(fig|図題|図|tbl|表)\s*[:：]\s*(.*)$/u;
 const identifierPattern = /\s*\{(fig|tbl|eq|f|t|e)\s*[:：]\s*([^{}\s]+)\}\s*$/u;
 const citationDefinition = /^[-*+]\s+\(\s*@(?:cite|c)\s*[:：]\s*([^\s,)]+)\s*\)\s+(.+)$/u;
