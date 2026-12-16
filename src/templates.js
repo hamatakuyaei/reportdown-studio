@@ -26,6 +26,8 @@ export const defaultPaperCss = `
 .rd-layout .rd-content li > p { text-indent: 0; }
 .rd-layout .rd-content :is(.rd-center, center),
 .rd-layout .rd-content :is(.rd-center, center) p { text-align: center; text-indent: 0; }
+.rd-layout .rd-content .rd-list-indent { padding-left: 3em; text-indent: 0; }
+.rd-layout .rd-content .rd-list-indent p { text-indent: 0; }
 .rd-layout .rd-content a { color: #244395; text-underline-offset: 2px; }
 .rd-layout .rd-content .rd-ref { text-decoration: none; }
 .rd-layout .rd-content .rd-ref:hover { text-decoration: underline; }

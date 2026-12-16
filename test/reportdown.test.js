@@ -446,3 +446,30 @@ test('subfigure captions parse inline math and ReportDown inline syntax', () => 
   assert.match(html, /<div>\(a\)\s+<span class="katex">[\s\S]*?<\/span>\s+のとき<\/div>/);
   assert.match(html, /<div>\(b\) 出力\s+<span class="katex">[\s\S]*?<\/span>\s+<\/div>/);
 });
+
+test('list-indented paragraphs (-- and ==indent==) preserve list numbering and parse inline math', () => {
+  const doc = parseReport([
+    '# 実験方法',
+    '',
+    '- 回路を組む。',
+    '',
+    '-- ※ `R_1 = 10.0 [k\\Omega]` とする。',
+    '',
+    '- 波形を測定する。',
+    '',
+    '==indent==',
+    '補足1',
+    '',
+    '補足2',
+    '===',
+    '',
+    '---',
+  ].join('\n'));
+  const html = renderReport(doc);
+  assert.deepEqual(doc.diagnostics, []);
+  assert.match(html, /<li value="1">回路を組む。<\/li>/);
+  assert.match(html, /<p class="rd-list-indent">※\s+<span class="katex">[\s\S]*?<\/span>\s+とする。<\/p>/);
+  assert.match(html, /<li value="2">波形を測定する。<\/li>/);
+  assert.match(html, /<div class="rd-list-indent">\s*<p>補足1<\/p>\s*<p>補足2<\/p>\s*<\/div>/);
+  assert.match(html, /<hr>/);
+});

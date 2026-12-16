@@ -12,6 +12,8 @@
 .rd-align-center { text-align: center; }
 .rd-layout .rd-content :is(.rd-center, center),
 .rd-layout .rd-content :is(.rd-center, center) p { text-align: center !important; text-indent: 0 !important; }
+.rd-layout .rd-content .rd-list-indent { padding-left: 3em; }
+.rd-layout .rd-content :is(.rd-list-indent, .rd-list-indent p) { text-indent: 0 !important; }
 .rd-layout .rd-content .rd-table[style*="--rd-table-pad"] :is(th, td) { padding: var(--rd-table-pad) !important; }
 .rd-layout .rd-content .rd-table[style*="--rd-table-margin"] { margin: var(--rd-table-margin) !important; }
 .rd-unresolved, .rd-diagram-error { color: #9a251e; }
