@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { groupTableRows, formatTablePartSuffix, collectBottomEdgeCells } from '../src/layout.js';
+import { groupTableRows, formatTablePartSuffix, appendTablePartSuffix, collectBottomEdgeCells } from '../src/layout.js';
 
 const makeRow = (id, spans = [1]) => ({
   id,
@@ -44,6 +44,13 @@ test('formatTablePartSuffix formats split table captions as (a), (b), ..., (aa)'
   assert.equal(formatTablePartSuffix(2), '(c)');
   assert.equal(formatTablePartSuffix(25), '(z)');
   assert.equal(formatTablePartSuffix(26), '(aa)');
+});
+
+test('appendTablePartSuffix places (a)/(b) right after the table number before the caption title', () => {
+  const strong = { text: '表1.1', append(v) { this.text += v; } };
+  const caption = { querySelector: (sel) => (sel === ':scope > strong' ? strong : null) };
+  appendTablePartSuffix(caption, 0);
+  assert.equal(strong.text, '表1.1 (a)');
 });
 
 test('collectBottomEdgeCells identifies all cells touching the bottom edge including rowspan cells', () => {

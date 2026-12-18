@@ -390,16 +390,14 @@ export function formatTablePartSuffix(index) {
   return `(${letters})`;
 }
 
-function appendTablePartSuffix(captionEl, index) {
+export function appendTablePartSuffix(captionEl, index) {
   if (!captionEl) return;
   const suffix = formatTablePartSuffix(index);
-  const span = captionEl.querySelector(':scope > span');
-  if (span) {
-    span.append(` ${suffix}`);
+  const strong = captionEl.querySelector?.(':scope > strong');
+  if (strong) {
+    strong.append(` ${suffix}`);
   } else {
-    const label = document.createElement('span');
-    label.textContent = suffix;
-    captionEl.append(' ', label);
+    captionEl.prepend(`${suffix} `);
   }
 }
 
