@@ -492,7 +492,7 @@ test('table border attributes render CSS variables and validate line styles', ()
     'tbl: 不正 {v=dashed}',
   ].join('\n'));
   const html = renderReport(doc);
-  assert.match(html, /id="rd-tbl-1" style="--rd-tbl-v:\.5pt solid #444;--rd-tbl-h:\.5pt solid #444;--rd-tbl-top:1\.5pt solid #222;--rd-tbl-bottom:1\.5pt solid #222;--rd-tbl-head:2\.5pt double #222"/);
-  assert.match(html, /id="rd-tbl-2" style="--rd-tbl-v:\.5pt solid #444;--rd-tbl-h:none"/);
+  assert.match(html, /id="rd-tbl-1" style="--rd-tbl-v:var\(--rd-border-normal\);--rd-tbl-h:var\(--rd-border-normal\);--rd-tbl-top:var\(--rd-border-bold\);--rd-tbl-bottom:var\(--rd-border-bold\);--rd-tbl-head:var\(--rd-border-double\)"/);
+  assert.match(html, /id="rd-tbl-2" style="--rd-tbl-v:var\(--rd-border-normal\);--rd-tbl-h:none"/);
   assert.match(doc.diagnostics[0].message, /表の罫線指定/);
 });

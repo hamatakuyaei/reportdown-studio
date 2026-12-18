@@ -351,9 +351,9 @@ md.renderer.rules.rd_mermaid = (tokens, index, _options, env) => {
 
 const tableBorderCss = {
   none: 'none',
-  normal: '.5pt solid #444',
-  double: '2.5pt double #222',
-  bold: '1.5pt solid #222',
+  normal: 'var(--rd-border-normal)',
+  double: 'var(--rd-border-double)',
+  bold: 'var(--rd-border-bold)',
 };
 
 md.renderer.rules.rd_table = (tokens, index, _options, env) => {
