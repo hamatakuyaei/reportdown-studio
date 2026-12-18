@@ -76,7 +76,8 @@ flowchart LR
   - 単位は `px`, `pt`, `em`, `rem`, `mm`, `cm`, `%`（単位省略時は `px`）。
   - **罫線指定**（線種は `none` なし / `normal` 通常 / `double` 二重線 / `bold` 太線）:
     - 規定: 縦線なし（`v=none`）、表の上下が太線（`top=bold bottom=bold`）、1行目の下罫線が二重線（`head=double`）、データ行間が通常線（`h=normal`）。
-    - `border=`（`b=`）で全体を一括指定でき、個別の `v=` / `h=` / `top=` / `bottom=` / `head=` で部分上書きできます（例: `{border=normal}`、`{v=normal h=none}`）。
+    - 表全体: `border=`（`b=`）で一括指定でき、個別の `v=` / `h=` / `top=` / `bottom=` / `head=` で部分上書きできます（例: `{border=normal}`、`{v=normal h=none}`）。
+    - セル個別: セル末尾の `{...}` に `bt=`（上）/`bb=`（下）/`bl=`（左）/`br=`（右）/`b=`（4辺一括）を指定できます（`r=`/`c=` と併用可、例: `項目 {r=2 bb=double}`）。
 
 ```markdown
 項目 | 電圧 `V [V]` | 電流 `I [mA]`

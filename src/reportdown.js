@@ -355,7 +355,10 @@ md.renderer.rules.rd_table = (tokens, index, _options, env) => {
     const tag = rowIndex ? 'td' : 'th';
     const span = `${cell.rowspan > 1 ? ` rowspan="${cell.rowspan}"` : ''}${cell.colspan > 1 ? ` colspan="${cell.colspan}"` : ''}`;
     const align = cell.alignment ? ` class="rd-align-${cell.alignment}"` : '';
-    return `<${tag}${span}${align}>${inline(cell.tokens, env)}</${tag}>`;
+    const cb = cell.borders
+      ? ['t', 'b', 'l', 'r'].map((side) => (cell.borders[side] ? ` data-b${side}="${escape(cell.borders[side])}"` : '')).join('')
+      : '';
+    return `<${tag}${span}${align}${cb}>${inline(cell.tokens, env)}</${tag}>`;
   }).join('')}</tr>`);
   const styleText = [
     target.padding ? `--rd-table-pad:${escape(target.padding)}` : '',

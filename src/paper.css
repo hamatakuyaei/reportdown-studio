@@ -4,6 +4,8 @@
   --rd-border-bold: 2pt solid #111;
   --rd-double-bottom: inset 0 -2pt 0 0 #fff, inset 0 -2.8pt 0 0 #555;
   --rd-double-top: inset 0 2pt 0 0 #fff, inset 0 2.8pt 0 0 #555;
+  --rd-double-left: inset 2pt 0 0 0 #fff, inset 2.8pt 0 0 0 #555;
+  --rd-double-right: inset -2pt 0 0 0 #fff, inset -2.8pt 0 0 0 #555;
   --rd-double-v: inset 2pt 0 0 0 #fff, inset 2.8pt 0 0 0 #555, inset -2pt 0 0 0 #fff, inset -2.8pt 0 0 0 #555;
 }
 #preview { flex: 1; min-height: 0; overflow: auto; overflow-anchor: none; background: var(--canvas); padding: 20px; }
@@ -44,6 +46,25 @@
 .rd-layout .rd-content .rd-table[data-tbl-bottom="normal"] :is(table, tbody > tr:last-child > :is(th, td)) { border-bottom: var(--rd-border-normal) !important; box-shadow: none !important; }
 .rd-layout .rd-content .rd-table[data-tbl-bottom="bold"] :is(table, tbody > tr:last-child > :is(th, td)) { border-bottom: var(--rd-border-bold) !important; box-shadow: none !important; }
 .rd-layout .rd-content .rd-table[data-tbl-bottom="double"] :is(table, tbody > tr:last-child > :is(th, td)) { border-bottom: var(--rd-border-normal) !important; box-shadow: var(--rd-double-bottom) !important; }
+.rd-layout .rd-content .rd-table :is(th, td)[data-bt="none"] { border-top: none !important; }
+.rd-layout .rd-content .rd-table :is(th, td)[data-bt="normal"] { border-top: var(--rd-border-normal) !important; }
+.rd-layout .rd-content .rd-table :is(th, td)[data-bt="bold"] { border-top: var(--rd-border-bold) !important; }
+.rd-layout .rd-content .rd-table :is(th, td)[data-bt="double"] { border-top: var(--rd-border-normal) !important; --rd-cb-t: var(--rd-double-top); padding-top: calc(.22em + 2.5pt); }
+.rd-layout .rd-content .rd-table :is(th, td)[data-bb="none"] { border-bottom: none !important; box-shadow: none !important; }
+.rd-layout .rd-content .rd-table :is(th, td)[data-bb="normal"] { border-bottom: var(--rd-border-normal) !important; box-shadow: none !important; }
+.rd-layout .rd-content .rd-table :is(th, td)[data-bb="bold"] { border-bottom: var(--rd-border-bold) !important; box-shadow: none !important; }
+.rd-layout .rd-content .rd-table :is(th, td)[data-bb="double"] { border-bottom: var(--rd-border-normal) !important; --rd-cb-b: var(--rd-double-bottom); padding-bottom: calc(.22em + 2.5pt); }
+.rd-layout .rd-content .rd-table :is(th, td)[data-bl="none"] { border-left: none !important; }
+.rd-layout .rd-content .rd-table :is(th, td)[data-bl="normal"] { border-left: var(--rd-border-normal) !important; }
+.rd-layout .rd-content .rd-table :is(th, td)[data-bl="bold"] { border-left: var(--rd-border-bold) !important; }
+.rd-layout .rd-content .rd-table :is(th, td)[data-bl="double"] { border-left: var(--rd-border-normal) !important; --rd-cb-l: var(--rd-double-left); }
+.rd-layout .rd-content .rd-table :is(th, td)[data-br="none"] { border-right: none !important; }
+.rd-layout .rd-content .rd-table :is(th, td)[data-br="normal"] { border-right: var(--rd-border-normal) !important; }
+.rd-layout .rd-content .rd-table :is(th, td)[data-br="bold"] { border-right: var(--rd-border-bold) !important; }
+.rd-layout .rd-content .rd-table :is(th, td)[data-br="double"] { border-right: var(--rd-border-normal) !important; --rd-cb-r: var(--rd-double-right); }
+.rd-layout .rd-content .rd-table :is(th, td):is([data-bt="double"], [data-bb="double"], [data-bl="double"], [data-br="double"]) {
+  box-shadow: var(--rd-cb-t, 0 0 0 0 transparent), var(--rd-cb-b, 0 0 0 0 transparent), var(--rd-cb-l, 0 0 0 0 transparent), var(--rd-cb-r, 0 0 0 0 transparent) !important;
+}
 .rd-unresolved, .rd-diagram-error { color: #9a251e; }
 .rd-images { display: flex; align-items: start; justify-content: center; flex-wrap: wrap; gap: 12px; }
 .rd-images img { display: block; margin: auto; max-height: 190mm; object-fit: contain; }
@@ -139,6 +160,8 @@
     --rd-border-bold: 1.6pt solid #111;
     --rd-double-bottom: inset 0 -1.5pt 0 0 #fff, inset 0 -2pt 0 0 #444;
     --rd-double-top: inset 0 1.5pt 0 0 #fff, inset 0 2pt 0 0 #444;
+    --rd-double-left: inset 1.5pt 0 0 0 #fff, inset 2pt 0 0 0 #444;
+    --rd-double-right: inset -1.5pt 0 0 0 #fff, inset -2pt 0 0 0 #444;
     --rd-double-v: inset 1.5pt 0 0 0 #fff, inset 2pt 0 0 0 #444, inset -1.5pt 0 0 0 #fff, inset -2pt 0 0 0 #444;
   }
 }

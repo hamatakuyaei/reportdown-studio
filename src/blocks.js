@@ -60,13 +60,19 @@ function normalizeTableBorder(value) {
   return tableBorderStyles[String(value ?? '').trim().toLowerCase()] ?? null;
 }
 
-function parseTableMeta(text, warn) {
+function isCellAttrBody(body) {
+  const parts = body.trim().split(/\s+/u).filter(Boolean);
+  return parts.length > 0 && parts.every((part) => /^(?:[rc]=\d+|b[tblr]?=[a-z]+)$/iu.test(part));
+}
+
+function parseTableMeta(text, warn, { isPipeRow = false } = {}) {
   let rest = String(text ?? '').trim();
   const result = { text: rest, id: undefined, padding: undefined, margin: undefined, borders: undefined };
   while (true) {
     const block = /\s*\{([^{}]+)\}\s*$/u.exec(rest);
     if (!block) break;
     const body = block[1].trim();
+    if (isPipeRow && isCellAttrBody(body)) break;
     let matched = false;
     const nextAttrs = {};
     const nextBorders = {};
@@ -75,12 +81,14 @@ function parseTableMeta(text, warn) {
       result.id ??= idOnly[2];
       matched = true;
     } else {
-      const tokens = body.replace(/(tbl|t)\s*[:：]\s*([^\s]+)/gu, (_, _k, id) => {
+      const tokens = body.replace(/(?:^|\s)(tbl|t)\s*[:：]\s*([^\s]+)/gu, (_, _k, id) => {
         result.id ??= id;
         matched = true;
         return '';
       });
-      const attrPattern = /(pad|padding|margin|border|b|vborder|v|hborder|h|top|bottom|bot|header|head)\s*=\s*([^}]+?)(?=\s+(?:pad|padding|margin|border|b|vborder|v|hborder|h|top|bottom|bot|header|head|tbl|t)\s*[:=]|$)/giu;
+      const attrPattern = /\b(pad|padding|margin|border|b|vborder|v|hborder|h|top|bottom|bot|header|head)\s*=\s*([^}]+?)(?=\s+(?:pad|padding|margin|border|b|vborder|v|hborder|h|top|bottom|bot|header|head|tbl|t)\s*[:=]|$)/giu;
+      const leftover = tokens.replace(attrPattern, '').trim();
+      if (leftover) break;
       for (const attr of tokens.matchAll(attrPattern)) {
         matched = true;
         const rawKey = attr[1].toLowerCase();
@@ -222,21 +230,59 @@ export function delimitedRows(source, delimiter) {
   return { rows, quoted };
 }
 
+function parseCellAttrs(raw, warn) {
+  const match = /\s*\{([^{}]+)\}\s*$/u.exec(raw);
+  if (!match) return { text: raw, rowspan: 1, colspan: 1, borders: null };
+  const parts = match[1].trim().split(/\s+/u).filter(Boolean);
+  if (!parts.length) return { text: raw, rowspan: 1, colspan: 1, borders: null };
+  let rowspan = 1;
+  let colspan = 1;
+  let borders = null;
+  for (const part of parts) {
+    const span = /^([rc])=(\d+)$/iu.exec(part);
+    if (span) {
+      if (span[1].toLowerCase() === 'r') rowspan = Number(span[2]);
+      else colspan = Number(span[2]);
+      continue;
+    }
+    const border = /^(b[tblr]?)=([a-z]+)$/iu.exec(part);
+    if (border) {
+      const style = normalizeTableBorder(border[2]);
+      if (!style) {
+        warn?.(`セルの罫線指定「${border[2]}」は none / normal / double / bold のいずれかを指定してください。`);
+        return { text: raw, rowspan: 1, colspan: 1, borders: null };
+      }
+      borders ??= {};
+      const key = border[1].toLowerCase();
+      if (key === 'b') {
+        borders.t = style;
+        borders.b = style;
+        borders.l = style;
+        borders.r = style;
+      } else {
+        borders[key[1]] = style;
+      }
+      continue;
+    }
+    return { text: raw, rowspan: 1, colspan: 1, borders: null };
+  }
+  return { text: raw.slice(0, match.index), rowspan, colspan, borders };
+}
+
 function layoutTable(rows, alignment, warn) {
   const occupied = rows.map(() => new Set());
   const result = rows.map((row, rowIndex) => {
     let column = 0;
     return row.map((raw) => {
-      const attrs = /\s*\{((?:[rc]=\d+\s*){1,2})\}\s*$/.exec(raw);
-      const span = Object.fromEntries(Array.from(attrs?.[1].matchAll(/([rc])=(\d+)/g) ?? [], ([, key, size]) => [key, Number(size)]));
-      const rowspan = Math.max(1, Math.min(span.r ?? 1, rows.length - rowIndex));
-      const colspan = Math.max(1, Math.min(span.c ?? 1, 100));
-      if (rowspan !== (span.r ?? 1) || colspan !== (span.c ?? 1)) warn('セルの結合範囲を表の境界に合わせました。');
+      const parsed = parseCellAttrs(raw, warn);
+      const rowspan = Math.max(1, Math.min(parsed.rowspan, rows.length - rowIndex));
+      const colspan = Math.max(1, Math.min(parsed.colspan, 100));
+      if (rowspan !== parsed.rowspan || colspan !== parsed.colspan) warn('セルの結合範囲を表の境界に合わせました。');
       while (Array.from({ length: colspan }, (_, offset) => column + offset).some((position) => occupied[rowIndex].has(position))) column++;
       for (let r = rowIndex; r < rowIndex + rowspan; r++) {
         for (let c = column; c < column + colspan; c++) occupied[r].add(c);
       }
-      const cell = { text: attrs ? raw.slice(0, attrs.index) : raw, rowspan, colspan, column, alignment: alignment[column] };
+      const cell = { text: parsed.text, rowspan, colspan, column, alignment: alignment[column], borders: parsed.borders };
       column += colspan;
       return cell;
     });
@@ -244,7 +290,7 @@ function layoutTable(rows, alignment, warn) {
   const width = Math.max(0, ...occupied.map((row) => row.size ? Math.max(...row) + 1 : 0));
   return result.map((row, index) => {
     for (let column = 0; column < width; column++) {
-      if (!occupied[index].has(column)) row.push({ text: '', rowspan: 1, colspan: 1, column, alignment: alignment[column] });
+      if (!occupied[index].has(column)) row.push({ text: '', rowspan: 1, colspan: 1, column, alignment: alignment[column], borders: null });
     }
     return row.sort((left, right) => left.column - right.column);
   });
@@ -495,7 +541,7 @@ export function blocks(md) {
     }
     const tableStart = next;
     while (next < end && !/^(?:#{1,6}\s|>|[-*+]\s|\d+[.)]\s|`{3,}|~{3,})/.test(line(next))) {
-      const row = next === tableStart && idLine === null ? parseTableMeta(line(next), warn) : { text: line(next) };
+      const row = next === tableStart && idLine === null ? parseTableMeta(line(next), warn, { isPipeRow: true }) : { text: line(next) };
       const cells = pipeCells(row.text);
       if (!cells) break;
       if (row.id) tableLabel.id = row.id;

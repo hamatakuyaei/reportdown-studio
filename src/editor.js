@@ -126,11 +126,39 @@ document.querySelector('#app').innerHTML = `
             <button class="quiet" data-align="center" aria-pressed="false" title="中央揃え">${icon('alignCenter')}</button>
             <button class="quiet" data-align="right" aria-pressed="false" title="右揃え">${icon('alignRight')}</button>
           </div>
-          <div class="tool-group table-border-group" role="group" aria-label="罫線">
-            <label title="縦線">縦<select id="table-border-v"><option value="">既定</option><option value="none">なし</option><option value="normal">通常</option><option value="double">二重</option><option value="bold">太線</option></select></label>
-            <label title="データ行間の横線">横<select id="table-border-h"><option value="">既定</option><option value="none">なし</option><option value="normal">通常</option><option value="double">二重</option><option value="bold">太線</option></select></label>
-            <label title="表の上下罫線">上下<select id="table-border-outer"><option value="">既定</option><option value="none">なし</option><option value="normal">通常</option><option value="double">二重</option><option value="bold">太線</option></select></label>
-            <label title="1行目の下罫線">1行目下<select id="table-border-head"><option value="">既定</option><option value="none">なし</option><option value="normal">通常</option><option value="double">二重</option><option value="bold">太線</option></select></label>
+          <div class="tool-group table-border-wrap">
+            <button id="table-border-menu-btn" class="quiet" aria-expanded="false" title="選択セル・表全体の罫線を設定">罫線 ▾</button>
+            <div id="table-border-popover" class="border-popover" hidden>
+              <div class="bp-section">
+                <div class="bp-label">線種</div>
+                <div class="bp-styles" role="radiogroup" aria-label="罫線の線種">
+                  <button type="button" class="bp-style" data-bstyle="none" aria-pressed="false"><span class="bp-line bp-line-none">×</span><span>なし</span></button>
+                  <button type="button" class="bp-style" data-bstyle="normal" aria-pressed="true"><span class="bp-line bp-line-normal"></span><span>通常</span></button>
+                  <button type="button" class="bp-style" data-bstyle="double" aria-pressed="false"><span class="bp-line bp-line-double"></span><span>二重線</span></button>
+                  <button type="button" class="bp-style" data-bstyle="bold" aria-pressed="false"><span class="bp-line bp-line-bold"></span><span>太線</span></button>
+                </div>
+              </div>
+              <div class="bp-section">
+                <div class="bp-label">選択範囲に適用 <span id="table-border-target-label" class="bp-range">A1</span></div>
+                <div class="bp-edges">
+                  <button type="button" class="bp-edge" data-bedge="top" title="上罫線"><svg viewBox="0 0 20 20"><rect x="3" y="3" width="14" height="14" fill="none" stroke="#cbd5e1" stroke-dasharray="2 2"/><path d="M3 3h14" stroke="currentColor" stroke-width="2.2"/></svg><span>上</span></button>
+                  <button type="button" class="bp-edge" data-bedge="bottom" title="下罫線"><svg viewBox="0 0 20 20"><rect x="3" y="3" width="14" height="14" fill="none" stroke="#cbd5e1" stroke-dasharray="2 2"/><path d="M3 17h14" stroke="currentColor" stroke-width="2.2"/></svg><span>下</span></button>
+                  <button type="button" class="bp-edge" data-bedge="left" title="左罫線"><svg viewBox="0 0 20 20"><rect x="3" y="3" width="14" height="14" fill="none" stroke="#cbd5e1" stroke-dasharray="2 2"/><path d="M3 3v14" stroke="currentColor" stroke-width="2.2"/></svg><span>左</span></button>
+                  <button type="button" class="bp-edge" data-bedge="right" title="右罫線"><svg viewBox="0 0 20 20"><rect x="3" y="3" width="14" height="14" fill="none" stroke="#cbd5e1" stroke-dasharray="2 2"/><path d="M17 3v14" stroke="currentColor" stroke-width="2.2"/></svg><span>右</span></button>
+                  <button type="button" class="bp-edge" data-bedge="outer" title="外枠"><svg viewBox="0 0 20 20"><rect x="3" y="3" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"/></svg><span>外枠</span></button>
+                  <button type="button" class="bp-edge" data-bedge="all" title="格子（すべて）"><svg viewBox="0 0 20 20"><rect x="3" y="3" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M10 3v14M3 10h14" stroke="currentColor" stroke-width="1.5"/></svg><span>格子</span></button>
+                  <button type="button" class="bp-edge bp-edge-clear" data-bedge="clear" title="選択セルの個別罫線をリセット"><span>リセット</span></button>
+                </div>
+              </div>
+              <div class="bp-section">
+                <div class="bp-label">表全体プリセット</div>
+                <div class="bp-presets">
+                  <button type="button" class="bp-preset" data-bpreset="academic">論文標準</button>
+                  <button type="button" class="bp-preset" data-bpreset="grid">格子表</button>
+                  <button type="button" class="bp-preset" data-bpreset="none">罫線なし</button>
+                </div>
+              </div>
+            </div>
           </div>
         </div>
         <div id="table-sheet-wrap" class="sheet-wrap"></div>
@@ -1769,14 +1797,15 @@ function buildGridFromToken(token) {
   const numRows = Math.max(1, layoutRows.length);
   const numCols = Math.max(1, ...layoutRows.flatMap((row) => row.map((cell) => cell.column + cell.colspan)));
   const grid = Array.from({ length: numRows }, (_, r) => (
-    Array.from({ length: numCols }, (_, c) => ({ anchor: true, r, c, text: '', rowspan: 1, colspan: 1 }))
+    Array.from({ length: numCols }, (_, c) => ({ anchor: true, r, c, text: '', rowspan: 1, colspan: 1, borders: null }))
   ));
   for (let r = 0; r < layoutRows.length; r++) {
     for (const cell of layoutRows[r]) {
       const c = cell.column;
       const rowspan = Math.max(1, Math.min(cell.rowspan ?? 1, numRows - r));
       const colspan = Math.max(1, Math.min(cell.colspan ?? 1, numCols - c));
-      grid[r][c] = { anchor: true, r, c, text: cell.text ?? '', rowspan, colspan };
+      const borders = cell.borders ? { ...cell.borders } : null;
+      grid[r][c] = { anchor: true, r, c, text: cell.text ?? '', rowspan, colspan, borders };
       for (let rr = r; rr < r + rowspan; rr++) {
         for (let cc = c; cc < c + colspan; cc++) {
           if (rr === r && cc === c) continue;
@@ -1797,6 +1826,17 @@ function gridToRawRows(grid) {
       const attrs = [];
       if (cell.rowspan > 1) attrs.push(`r=${cell.rowspan}`);
       if (cell.colspan > 1) attrs.push(`c=${cell.colspan}`);
+      if (cell.borders) {
+        const { t, b, l, r } = cell.borders;
+        if (t && t === b && t === l && t === r) {
+          attrs.push(`b=${t}`);
+        } else {
+          if (t) attrs.push(`bt=${t}`);
+          if (b) attrs.push(`bb=${b}`);
+          if (l) attrs.push(`bl=${l}`);
+          if (r) attrs.push(`br=${r}`);
+        }
+      }
       const text = cell.text ?? '';
       cells.push(attrs.length ? (text ? `${text} {${attrs.join(' ')}}` : `{${attrs.join(' ')}}`) : text);
     }
@@ -1966,10 +2006,14 @@ function refreshJssHeaders(ws) {
   }
 }
 
-function readGridFromWorksheet(ws) {
+function readGridFromWorksheet(ws, previousGrid = null) {
   const raw = ws.getData(false) || [['']];
   const rows = Math.max(1, raw.length);
   const cols = Math.max(1, ...raw.map((row) => row.length));
+  const getPrevBorders = (r, c) => {
+    const prev = previousGrid?.[r]?.[c];
+    return prev?.anchor && prev.borders ? { ...prev.borders } : null;
+  };
   const grid = Array.from({ length: rows }, (_, r) => (
     Array.from({ length: cols }, (_, c) => ({
       anchor: true,
@@ -1978,6 +2022,7 @@ function readGridFromWorksheet(ws) {
       text: String(raw[r]?.[c] ?? ''),
       rowspan: 1,
       colspan: 1,
+      borders: getPrevBorders(r, c),
     }))
   ));
 
@@ -1996,6 +2041,7 @@ function readGridFromWorksheet(ws) {
       text: String(raw[pos.r]?.[pos.c] ?? ''),
       rowspan,
       colspan,
+      borders: getPrevBorders(pos.r, pos.c),
     };
     for (let rr = pos.r; rr < pos.r + rowspan; rr++) {
       for (let cc = pos.c; cc < pos.c + colspan; cc++) {
@@ -2024,24 +2070,58 @@ function updateAlignButtons(format, alignmentValue) {
   }
 }
 
+function applyBorderPreviewToSheet(grid, data) {
+  if (!activeSpreadsheetEl || !grid?.length) return;
+  const rows = grid.length;
+  const cols = grid[0].length;
+  const b = data?.borders || {};
+  const vStyle = b.v ?? b.all ?? 'none';
+  const hStyle = b.h ?? b.all ?? 'normal';
+  const topStyle = b.top ?? b.all ?? 'bold';
+  const bottomStyle = b.bottom ?? b.all ?? 'bold';
+  const headStyle = b.head ?? b.all ?? 'double';
+
+  for (let r = 0; r < rows; r++) {
+    for (let c = 0; c < cols; c++) {
+      const cell = grid[r][c];
+      if (!cell.anchor) continue;
+      const td = activeSpreadsheetEl.querySelector(`td[data-x="${c}"][data-y="${r}"]`);
+      if (!td) continue;
+      const rEnd = r + (cell.rowspan || 1) - 1;
+      const defT = r === 0 ? topStyle : 'none';
+      const defB = rEnd === rows - 1 ? bottomStyle : (r === 0 ? headStyle : hStyle);
+      const defL = c === 0 ? vStyle : 'none';
+      const defR = vStyle;
+      td.dataset.pbt = cell.borders?.t ?? defT;
+      td.dataset.pbb = cell.borders?.b ?? defB;
+      td.dataset.pbl = cell.borders?.l ?? defL;
+      td.dataset.pbr = cell.borders?.r ?? defR;
+    }
+  }
+}
+
 function updateSelectionHighlight(gridOverride = null, dataOverride = null) {
   const badge = byId('table-selection-badge');
+  const borderTarget = byId('table-border-target-label');
   const token = getTableTokens()[selectedTableIndex];
   if (!token) {
     badge.textContent = '-';
+    if (borderTarget) borderTarget.textContent = '-';
     updateAlignButtons('', '');
     return;
   }
 
   const data = dataOverride || cloneTableData(token);
-  const grid = gridOverride || (activeWorksheet ? readGridFromWorksheet(activeWorksheet) : data.grid);
+  const grid = gridOverride || (activeWorksheet ? readGridFromWorksheet(activeWorksheet, data.grid) : data.grid);
   const rows = grid.length;
   const cols = grid[0].length;
   const bounds = getSelectionBounds(grid);
   const isRange = bounds.maxR > bounds.minR || bounds.maxC > bounds.minC;
-  badge.textContent = isRange
+  const labelText = isRange
     ? `${colLabel(bounds.minC)}${bounds.minR + 1}:${colLabel(bounds.maxC)}${bounds.maxR + 1}`
     : `${colLabel(activeCol)}${activeRow + 1}`;
+  badge.textContent = labelText;
+  if (borderTarget) borderTarget.textContent = labelText;
   byId('table-merge').disabled = !canMergeBounds(grid, bounds);
   byId('table-unmerge').disabled = !hasMergedInBounds(grid, bounds);
   const minRows = data.format === 'pipe' && !data.caption.trim() && !data.id ? 2 : 1;
@@ -2055,7 +2135,7 @@ function syncSpreadsheetToDoc() {
   const token = getTableTokens()[selectedTableIndex];
   if (!token) return;
   const current = cloneTableData(token);
-  const grid = readGridFromWorksheet(activeWorksheet);
+  const grid = readGridFromWorksheet(activeWorksheet, current.grid);
   const cols = grid[0].length;
   const alignment = Array.from({ length: cols }, (_, c) => tableColumnAlignment[c] ?? current.alignment[c] ?? null);
   tableColumnAlignment = alignment;
@@ -2070,6 +2150,7 @@ function syncSpreadsheetToDoc() {
     grid,
   };
   applyTableEdit(token, nextData, false);
+  applyBorderPreviewToSheet(grid, nextData);
   updateSelectionHighlight(grid, nextData);
 }
 
@@ -2080,10 +2161,7 @@ function renderTableEditor(doc = model) {
   const captionInput = byId('table-caption-input');
   const paddingInput = byId('table-padding-input');
   const formatSelect = byId('table-format-select');
-  const borderV = byId('table-border-v');
-  const borderH = byId('table-border-h');
-  const borderOuter = byId('table-border-outer');
-  const borderHead = byId('table-border-head');
+  const borderMenuBtn = byId('table-border-menu-btn');
   const hasTable = tables.length > 0;
 
   for (const id of ['table-add-row', 'table-del-row', 'table-add-col', 'table-del-col', 'table-merge', 'table-unmerge', 'table-jump']) {
@@ -2093,21 +2171,18 @@ function renderTableEditor(doc = model) {
   captionInput.disabled = !hasTable;
   paddingInput.disabled = !hasTable;
   formatSelect.disabled = !hasTable;
-  borderV.disabled = !hasTable;
-  borderH.disabled = !hasTable;
-  borderOuter.disabled = !hasTable;
-  borderHead.disabled = !hasTable;
+  borderMenuBtn.disabled = !hasTable;
 
   if (!hasTable) {
     destroyTableSheet();
     tableColumnAlignment = [];
     captionInput.value = '';
     paddingInput.value = '';
-    borderV.value = '';
-    borderH.value = '';
-    borderOuter.value = '';
-    borderHead.value = '';
+    byId('table-border-popover').hidden = true;
+    borderMenuBtn.setAttribute('aria-expanded', 'false');
     byId('table-selection-badge').textContent = '-';
+    const borderTarget = byId('table-border-target-label');
+    if (borderTarget) borderTarget.textContent = '-';
     updateAlignButtons('', '');
     wrap.replaceChildren();
     const empty = document.createElement('p');
@@ -2137,13 +2212,6 @@ function renderTableEditor(doc = model) {
   captionInput.value = data.caption;
   if (document.activeElement !== paddingInput) paddingInput.value = data.padding;
   formatSelect.value = data.format;
-  const b = data.borders || {};
-  borderV.value = b.v ?? b.all ?? '';
-  borderH.value = b.h ?? b.all ?? '';
-  const topVal = b.top ?? b.all ?? '';
-  const botVal = b.bottom ?? b.all ?? '';
-  borderOuter.value = topVal === botVal ? topVal : '';
-  borderHead.value = b.head ?? b.all ?? '';
 
   const mergeCells = {};
   for (let r = 0; r < rows; r++) {
@@ -2253,6 +2321,7 @@ function renderTableEditor(doc = model) {
     suppressJssSync = false;
   }
 
+  applyBorderPreviewToSheet(grid, data);
   updateSelectionHighlight(grid, data);
 }
 
@@ -2676,36 +2745,132 @@ byId('table-format-select').addEventListener('change', (event) => {
   applyTableEdit(token, data, true);
 });
 
-const updateTableBorder = (mutate) => {
+const borderMenuBtn = byId('table-border-menu-btn');
+const borderPopover = byId('table-border-popover');
+let activeBorderStyle = 'normal';
+
+const closeBorderPopover = () => {
+  borderPopover.hidden = true;
+  borderMenuBtn.setAttribute('aria-expanded', 'false');
+};
+
+borderMenuBtn.addEventListener('click', (event) => {
+  event.stopPropagation();
+  if (borderMenuBtn.disabled) return;
+  const nextHidden = !borderPopover.hidden;
+  borderPopover.hidden = nextHidden;
+  borderMenuBtn.setAttribute('aria-expanded', String(!nextHidden));
+});
+
+const setCellBorderSide = (grid, r, c, side, style) => {
+  const anchor = getCellAnchor(grid, r, c);
+  const cell = grid[anchor.r]?.[anchor.c];
+  if (!cell) return;
+  if (!cell.borders) cell.borders = {};
+  cell.borders[side] = style;
+};
+
+const applyCellBorderToSelection = (edge, style) => {
   const token = getTableTokens()[selectedTableIndex];
   if (!token) return;
   const data = cloneTableData(token);
-  const b = { ...(data.borders || {}) };
-  if (b.all) {
-    b.v ??= b.all;
-    b.h ??= b.all;
-    b.top ??= b.all;
-    b.bottom ??= b.all;
-    b.head ??= b.all;
-    delete b.all;
+  const { grid } = data;
+  const rows = grid.length;
+  const cols = grid[0].length;
+  const bounds = getSelectionBounds(grid);
+  const seen = new Set();
+
+  for (let r = bounds.minR; r <= bounds.maxR; r++) {
+    for (let c = bounds.minC; c <= bounds.maxC; c++) {
+      const anchor = getCellAnchor(grid, r, c);
+      const key = `${anchor.r}:${anchor.c}`;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      const cell = grid[anchor.r][anchor.c];
+      const r0 = anchor.r;
+      const r1 = anchor.r + (cell.rowspan || 1) - 1;
+      const c0 = anchor.c;
+      const c1 = anchor.c + (cell.colspan || 1) - 1;
+
+      if (edge === 'clear') {
+        cell.borders = null;
+        continue;
+      }
+
+      const doTop = edge === 'all' || ((edge === 'top' || edge === 'outer') && r0 === bounds.minR);
+      const doBottom = edge === 'all' || ((edge === 'bottom' || edge === 'outer') && r1 === bounds.maxR);
+      const doLeft = edge === 'all' || ((edge === 'left' || edge === 'outer') && c0 === bounds.minC);
+      const doRight = edge === 'all' || ((edge === 'right' || edge === 'outer') && c1 === bounds.maxC);
+
+      if (doTop) {
+        setCellBorderSide(grid, r0, c0, 't', style);
+        if (style === 'none' && r0 > 0) {
+          for (let cc = c0; cc <= c1; cc++) setCellBorderSide(grid, r0 - 1, cc, 'b', 'none');
+        }
+      }
+      if (doBottom) {
+        setCellBorderSide(grid, r0, c0, 'b', style);
+        if (style === 'none' && r1 + 1 < rows) {
+          for (let cc = c0; cc <= c1; cc++) {
+            const below = getCellAnchor(grid, r1 + 1, cc);
+            if (grid[below.r]?.[below.c]?.borders?.t) setCellBorderSide(grid, below.r, below.c, 't', 'none');
+          }
+        }
+      }
+      if (doLeft) {
+        setCellBorderSide(grid, r0, c0, 'l', style);
+        if (style === 'none' && c0 > 0) {
+          for (let rr = r0; rr <= r1; rr++) setCellBorderSide(grid, rr, c0 - 1, 'r', 'none');
+        }
+      }
+      if (doRight) {
+        setCellBorderSide(grid, r0, c0, 'r', style);
+        if (style === 'none' && c1 + 1 < cols) {
+          for (let rr = r0; rr <= r1; rr++) {
+            const right = getCellAnchor(grid, rr, c1 + 1);
+            if (grid[right.r]?.[right.c]?.borders?.l) setCellBorderSide(grid, right.r, right.c, 'l', 'none');
+          }
+        }
+      }
+    }
   }
-  mutate(b);
-  data.borders = b;
+
   applyTableEdit(token, data, false);
+  applyBorderPreviewToSheet(grid, data);
 };
-byId('table-border-v').addEventListener('change', (event) => updateTableBorder((b) => {
-  if (event.target.value) b.v = event.target.value; else delete b.v;
-}));
-byId('table-border-h').addEventListener('change', (event) => updateTableBorder((b) => {
-  if (event.target.value) b.h = event.target.value; else delete b.h;
-}));
-byId('table-border-outer').addEventListener('change', (event) => updateTableBorder((b) => {
-  if (event.target.value) { b.top = event.target.value; b.bottom = event.target.value; }
-  else { delete b.top; delete b.bottom; }
-}));
-byId('table-border-head').addEventListener('change', (event) => updateTableBorder((b) => {
-  if (event.target.value) b.head = event.target.value; else delete b.head;
-}));
+
+borderPopover.addEventListener('click', (event) => {
+  const styleBtn = event.target.closest('.bp-style[data-bstyle]');
+  if (styleBtn) {
+    activeBorderStyle = styleBtn.dataset.bstyle;
+    for (const btn of borderPopover.querySelectorAll('.bp-style[data-bstyle]')) {
+      btn.setAttribute('aria-pressed', String(btn === styleBtn));
+    }
+    return;
+  }
+
+  const edgeBtn = event.target.closest('.bp-edge[data-bedge]');
+  if (edgeBtn) {
+    applyCellBorderToSelection(edgeBtn.dataset.bedge, activeBorderStyle);
+    return;
+  }
+
+  const presetBtn = event.target.closest('.bp-preset[data-bpreset]');
+  if (presetBtn) {
+    const token = getTableTokens()[selectedTableIndex];
+    if (!token) return;
+    const data = cloneTableData(token);
+    for (const row of data.grid) {
+      for (const cell of row) cell.borders = null;
+    }
+    const preset = presetBtn.dataset.bpreset;
+    if (preset === 'academic') data.borders = {};
+    else if (preset === 'grid') data.borders = { all: 'normal' };
+    else if (preset === 'none') data.borders = { all: 'none' };
+    applyTableEdit(token, data, false);
+    applyBorderPreviewToSheet(data.grid, data);
+  }
+});
 
 byId('table-align-group').addEventListener('click', (event) => {
   const button = event.target.closest('[data-align]');
@@ -2759,6 +2924,7 @@ for (const resizer of document.querySelectorAll('.resizer')) {
 document.addEventListener('pointerdown', (event) => {
   if (!referenceMenu.contains(event.target) && !referenceButton.contains(event.target)) closeReferenceMenu();
   if (!assetContextMenu.contains(event.target)) closeAssetContextMenu();
+  if (!borderPopover.hidden && !borderPopover.contains(event.target) && !borderMenuBtn.contains(event.target)) closeBorderPopover();
 });
 document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') {
@@ -2767,6 +2933,10 @@ document.addEventListener('keydown', (event) => {
       referenceButton.focus();
     }
     if (!assetContextMenu.hidden) closeAssetContextMenu();
+    if (!borderPopover.hidden) {
+      closeBorderPopover();
+      borderMenuBtn.focus();
+    }
   }
   if (event.defaultPrevented || (!event.ctrlKey && !event.metaKey)) return;
   if (event.key.toLowerCase() === 'p') {

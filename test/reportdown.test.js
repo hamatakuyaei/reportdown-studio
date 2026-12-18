@@ -496,3 +496,25 @@ test('table border attributes render CSS variables and validate line styles', ()
   assert.match(html, /id="rd-tbl-2" data-tbl-v="normal" data-tbl-h="none"/);
   assert.match(doc.diagnostics[0].message, /表の罫線指定/);
 });
+
+test('per-cell table border attributes override individual cell edges independently', () => {
+  const doc = parseReport([
+    '# セル個別罫線',
+    '',
+    '列1 {bb=double} | 列2 {bb=normal br=bold}',
+    'A {r=2 bb=bold} | B {bb=double}',
+    '| C {b=normal} |',
+    'D {unknown=1} | E {bt=dashed}',
+    'tbl: 個別罫線',
+  ].join('\n'));
+  const html = renderReport(doc);
+  assert.match(html, /<th data-bb="double">列1<\/th>/);
+  assert.match(html, /<th data-bb="normal" data-br="bold">列2<\/th>/);
+  assert.match(html, /<td rowspan="2" data-bb="bold">A<\/td>/);
+  assert.match(html, /<td data-bb="double">B<\/td>/);
+  assert.match(html, /<td data-bt="normal" data-bb="normal" data-bl="normal" data-br="normal">C<\/td>/);
+  assert.match(html, /<td>D \{unknown=1\}<\/td>/);
+  assert.equal(doc.diagnostics.length, 1);
+  assert.match(doc.diagnostics[0].message, /セルの罫線指定/);
+});
+
