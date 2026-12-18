@@ -16,6 +16,15 @@
 .rd-layout .rd-content :is(.rd-list-indent, .rd-list-indent p) { text-indent: 0 !important; }
 .rd-layout .rd-content .rd-table[style*="--rd-table-pad"] :is(th, td) { padding: var(--rd-table-pad) !important; }
 .rd-layout .rd-content .rd-table[style*="--rd-table-margin"] { margin: var(--rd-table-margin) !important; }
+.rd-layout .rd-content .rd-table[style*="--rd-tbl-v"] table,
+.rd-layout .rd-content .rd-table[style*="--rd-tbl-v"] :is(th, td) { border-left: var(--rd-tbl-v) !important; border-right: var(--rd-tbl-v) !important; }
+.rd-layout .rd-content .rd-table[style*="--rd-tbl-h"] tbody > tr:not(:first-child) > :is(th, td) { border-top: none !important; }
+.rd-layout .rd-content .rd-table[style*="--rd-tbl-h"] tbody > tr:not(:first-child):not(:last-child) > :is(th, td) { border-bottom: var(--rd-tbl-h) !important; }
+.rd-layout .rd-content .rd-table[style*="--rd-tbl-top"] table,
+.rd-layout .rd-content .rd-table[style*="--rd-tbl-top"] tbody > tr:first-child > :is(th, td) { border-top: var(--rd-tbl-top) !important; }
+.rd-layout .rd-content .rd-table[style*="--rd-tbl-head"] tbody > tr:first-child > :is(th, td) { border-bottom: var(--rd-tbl-head) !important; }
+.rd-layout .rd-content .rd-table[style*="--rd-tbl-bottom"] table,
+.rd-layout .rd-content .rd-table[style*="--rd-tbl-bottom"] tbody > tr:last-child > :is(th, td) { border-bottom: var(--rd-tbl-bottom) !important; }
 .rd-unresolved, .rd-diagram-error { color: #9a251e; }
 .rd-images { display: flex; align-items: start; justify-content: center; flex-wrap: wrap; gap: 12px; }
 .rd-images img { display: block; margin: auto; max-height: 190mm; object-fit: contain; }
@@ -66,7 +75,10 @@
   .rd-layout:not([data-replace-css="true"]) .rd-content figcaption { margin-top: .45em; }
   .rd-layout:not([data-replace-css="true"]) .rd-content .rd-table-caption { margin-bottom: .45em; }
   .rd-layout:not([data-replace-css="true"]) .rd-content table { border-collapse: collapse; margin: 0 auto; font-size: 10.5pt; max-width: 100%; }
-  .rd-layout:not([data-replace-css="true"]) .rd-content :is(th, td) { border: .4pt solid #555; padding: var(--rd-table-pad, .22em .85em); }
+  .rd-layout:not([data-replace-css="true"]) .rd-content .rd-table table { border-top: var(--rd-tbl-top, 1.5pt solid #222); border-bottom: var(--rd-tbl-bottom, 1.5pt solid #222); border-left: var(--rd-tbl-v, none); border-right: var(--rd-tbl-v, none); }
+  .rd-layout:not([data-replace-css="true"]) .rd-content .rd-table :is(th, td) { border-top: none; border-bottom: var(--rd-tbl-h, .5pt solid #444); border-left: var(--rd-tbl-v, none); border-right: var(--rd-tbl-v, none); padding: var(--rd-table-pad, .22em .85em); }
+  .rd-layout:not([data-replace-css="true"]) .rd-content .rd-table tbody > tr:first-child > :is(th, td) { border-top: var(--rd-tbl-top, 1.5pt solid #222); border-bottom: var(--rd-tbl-head, 2.5pt double #222); }
+  .rd-layout:not([data-replace-css="true"]) .rd-content .rd-table tbody > tr:last-child > :is(th, td) { border-bottom: var(--rd-tbl-bottom, 1.5pt solid #222); }
   .rd-layout:not([data-replace-css="true"]) .rd-content th { font-weight: 700; }
   .rd-layout:not([data-replace-css="true"]) .rd-content ul, .rd-layout:not([data-replace-css="true"]) .rd-content ol { padding-left: 1.9em; }
   .rd-layout:not([data-replace-css="true"]) .rd-content :is(.rd-numbered-list, .rd-bibliography) { padding-left: 3em; }

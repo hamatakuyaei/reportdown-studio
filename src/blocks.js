@@ -47,15 +47,29 @@ function normalizeCssLengths(value) {
   return normalized.join(' ');
 }
 
+const tableBorderStyles = {
+  none: 'none',
+  normal: 'normal',
+  solid: 'normal',
+  double: 'double',
+  bold: 'bold',
+  thick: 'bold',
+};
+
+function normalizeTableBorder(value) {
+  return tableBorderStyles[String(value ?? '').trim().toLowerCase()] ?? null;
+}
+
 function parseTableMeta(text, warn) {
   let rest = String(text ?? '').trim();
-  const result = { text: rest, id: undefined, padding: undefined, margin: undefined };
+  const result = { text: rest, id: undefined, padding: undefined, margin: undefined, borders: undefined };
   while (true) {
     const block = /\s*\{([^{}]+)\}\s*$/u.exec(rest);
     if (!block) break;
     const body = block[1].trim();
     let matched = false;
     const nextAttrs = {};
+    const nextBorders = {};
     const idOnly = /^(tbl|t)\s*[:：]\s*([^\s]+)$/u.exec(body);
     if (idOnly) {
       result.id ??= idOnly[2];
@@ -66,16 +80,41 @@ function parseTableMeta(text, warn) {
         matched = true;
         return '';
       });
-      for (const attr of tokens.matchAll(/(pad|padding|margin)\s*=\s*([^}]+?)(?=\s+(?:pad|padding|margin|tbl|t)\s*[:=]|$)/giu)) {
+      const attrPattern = /(pad|padding|margin|border|b|vborder|v|hborder|h|top|bottom|bot|header|head)\s*=\s*([^}]+?)(?=\s+(?:pad|padding|margin|border|b|vborder|v|hborder|h|top|bottom|bot|header|head|tbl|t)\s*[:=]|$)/giu;
+      for (const attr of tokens.matchAll(attrPattern)) {
         matched = true;
-        const key = attr[1].toLowerCase() === 'margin' ? 'margin' : 'padding';
-        const valid = normalizeCssLengths(attr[2]);
-        if (valid) nextAttrs[key] = valid;
-        else warn?.(`表の余白指定「${attr[2].trim()}」の形式が正しくありません。`);
+        const rawKey = attr[1].toLowerCase();
+        const rawVal = attr[2].trim();
+        if (rawKey === 'pad' || rawKey === 'padding' || rawKey === 'margin') {
+          const key = rawKey === 'margin' ? 'margin' : 'padding';
+          const valid = normalizeCssLengths(rawVal);
+          if (valid) nextAttrs[key] = valid;
+          else warn?.(`表の余白指定「${rawVal}」の形式が正しくありません。`);
+        } else {
+          const style = normalizeTableBorder(rawVal);
+          if (!style) {
+            warn?.(`表の罫線指定「${rawVal}」は none / normal / double / bold のいずれかを指定してください。`);
+          } else if (rawKey === 'border' || rawKey === 'b') {
+            nextBorders.all = style;
+          } else if (rawKey === 'v' || rawKey === 'vborder') {
+            nextBorders.v = style;
+          } else if (rawKey === 'h' || rawKey === 'hborder') {
+            nextBorders.h = style;
+          } else if (rawKey === 'top') {
+            nextBorders.top = style;
+          } else if (rawKey === 'bottom' || rawKey === 'bot') {
+            nextBorders.bottom = style;
+          } else if (rawKey === 'head' || rawKey === 'header') {
+            nextBorders.head = style;
+          }
+        }
       }
     }
     if (!matched) break;
     Object.assign(result, nextAttrs);
+    if (Object.keys(nextBorders).length) {
+      result.borders = { ...nextBorders, ...(result.borders ?? {}) };
+    }
     rest = rest.slice(0, block.index).trim();
   }
   result.text = rest;
@@ -234,6 +273,7 @@ export function blocks(md) {
         caption: caption.text,
         padding: caption.padding ?? null,
         margin: caption.margin ?? null,
+        borders: caption.borders ?? null,
         kind: 'tbl',
         idLine,
         format,
@@ -461,6 +501,7 @@ export function blocks(md) {
       if (row.id) tableLabel.id = row.id;
       if (row.padding) tableLabel.padding ??= row.padding;
       if (row.margin) tableLabel.margin ??= row.margin;
+      if (row.borders) tableLabel.borders = { ...(tableLabel.borders ?? {}), ...row.borders };
       rows.push(cells);
       next++;
     }
@@ -482,6 +523,9 @@ export function blocks(md) {
           id: parsedAfter.id ?? tableLabel.id,
           padding: parsedAfter.padding ?? tableLabel.padding,
           margin: parsedAfter.margin ?? tableLabel.margin,
+          borders: parsedAfter.borders || tableLabel.borders
+            ? { ...(tableLabel.borders ?? {}), ...(parsedAfter.borders ?? {}) }
+            : undefined,
         };
         next = afterTable + 1;
       } else {

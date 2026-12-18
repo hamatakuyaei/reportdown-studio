@@ -473,3 +473,26 @@ test('list-indented paragraphs (-- and ==indent==) preserve list numbering and p
   assert.match(html, /<div class="rd-list-indent">\s*<p>補足1<\/p>\s*<p>補足2<\/p>\s*<\/div>/);
   assert.match(html, /<hr>/);
 });
+
+test('table border attributes render CSS variables and validate line styles', () => {
+  const doc = parseReport([
+    '# 表',
+    '',
+    'A | B',
+    '1 | 2',
+    'tbl: 格子 {tbl:g border=normal top=bold bottom=bold head=double}',
+    '',
+    '```csv: 縦線あり {v=normal h=none}',
+    'X,Y',
+    '3,4',
+    '```',
+    '',
+    'A | B',
+    '5 | 6',
+    'tbl: 不正 {v=dashed}',
+  ].join('\n'));
+  const html = renderReport(doc);
+  assert.match(html, /id="rd-tbl-1" style="--rd-tbl-v:\.5pt solid #444;--rd-tbl-h:\.5pt solid #444;--rd-tbl-top:1\.5pt solid #222;--rd-tbl-bottom:1\.5pt solid #222;--rd-tbl-head:2\.5pt double #222"/);
+  assert.match(html, /id="rd-tbl-2" style="--rd-tbl-v:\.5pt solid #444;--rd-tbl-h:none"/);
+  assert.match(doc.diagnostics[0].message, /表の罫線指定/);
+});

@@ -126,6 +126,12 @@ document.querySelector('#app').innerHTML = `
             <button class="quiet" data-align="center" aria-pressed="false" title="中央揃え">${icon('alignCenter')}</button>
             <button class="quiet" data-align="right" aria-pressed="false" title="右揃え">${icon('alignRight')}</button>
           </div>
+          <div class="tool-group table-border-group" role="group" aria-label="罫線">
+            <label title="縦線">縦<select id="table-border-v"><option value="">既定</option><option value="none">なし</option><option value="normal">通常</option><option value="double">二重</option><option value="bold">太線</option></select></label>
+            <label title="データ行間の横線">横<select id="table-border-h"><option value="">既定</option><option value="none">なし</option><option value="normal">通常</option><option value="double">二重</option><option value="bold">太線</option></select></label>
+            <label title="表の上下罫線">上下<select id="table-border-outer"><option value="">既定</option><option value="none">なし</option><option value="normal">通常</option><option value="double">二重</option><option value="bold">太線</option></select></label>
+            <label title="1行目の下罫線">1行目下<select id="table-border-head"><option value="">既定</option><option value="none">なし</option><option value="normal">通常</option><option value="double">二重</option><option value="bold">太線</option></select></label>
+          </div>
         </div>
         <div id="table-sheet-wrap" class="sheet-wrap"></div>
         <div class="sheet-hint">ダブルクリックや直接入力で編集 · ドラッグや Shift+クリックで範囲選択 · 右クリックメニュー / Ctrl+C・V（TSV/表貼り付け）・Z（元に戻す）対応</div>
@@ -1809,18 +1815,26 @@ function cloneTableData(token) {
     id: meta.id && !meta.id.startsWith('rd-') ? meta.id : '',
     padding: meta.padding || '',
     margin: meta.margin || '',
+    borders: meta.borders ? { ...meta.borders } : {},
     alignment,
     grid,
   };
 }
 
-function serializeTable({ format, caption, id, padding, margin, alignment, grid }) {
+function serializeTable({ format, caption, id, padding, margin, borders, alignment, grid }) {
   const rawRows = gridToRawRows(grid);
   const cols = grid[0].length;
+  const b = borders || {};
   const attrs = [
     id ? `tbl:${id}` : '',
     padding?.trim() ? `pad=${padding.trim()}` : '',
     margin?.trim() ? `margin=${margin.trim()}` : '',
+    b.all ? `border=${b.all}` : '',
+    b.v ? `v=${b.v}` : '',
+    b.h ? `h=${b.h}` : '',
+    b.top ? `top=${b.top}` : '',
+    b.bottom ? `bottom=${b.bottom}` : '',
+    b.head ? `head=${b.head}` : '',
   ].filter(Boolean).join(' ');
   const captionPart = [caption.trim(), attrs ? `{${attrs}}` : ''].filter(Boolean).join(' ');
   if (format === 'csv' || format === 'tsv') {
@@ -2051,6 +2065,7 @@ function syncSpreadsheetToDoc() {
     id: current.id,
     padding: current.padding,
     margin: current.margin,
+    borders: current.borders,
     alignment,
     grid,
   };
@@ -2065,6 +2080,10 @@ function renderTableEditor(doc = model) {
   const captionInput = byId('table-caption-input');
   const paddingInput = byId('table-padding-input');
   const formatSelect = byId('table-format-select');
+  const borderV = byId('table-border-v');
+  const borderH = byId('table-border-h');
+  const borderOuter = byId('table-border-outer');
+  const borderHead = byId('table-border-head');
   const hasTable = tables.length > 0;
 
   for (const id of ['table-add-row', 'table-del-row', 'table-add-col', 'table-del-col', 'table-merge', 'table-unmerge', 'table-jump']) {
@@ -2074,12 +2093,20 @@ function renderTableEditor(doc = model) {
   captionInput.disabled = !hasTable;
   paddingInput.disabled = !hasTable;
   formatSelect.disabled = !hasTable;
+  borderV.disabled = !hasTable;
+  borderH.disabled = !hasTable;
+  borderOuter.disabled = !hasTable;
+  borderHead.disabled = !hasTable;
 
   if (!hasTable) {
     destroyTableSheet();
     tableColumnAlignment = [];
     captionInput.value = '';
     paddingInput.value = '';
+    borderV.value = '';
+    borderH.value = '';
+    borderOuter.value = '';
+    borderHead.value = '';
     byId('table-selection-badge').textContent = '-';
     updateAlignButtons('', '');
     wrap.replaceChildren();
@@ -2110,6 +2137,13 @@ function renderTableEditor(doc = model) {
   captionInput.value = data.caption;
   if (document.activeElement !== paddingInput) paddingInput.value = data.padding;
   formatSelect.value = data.format;
+  const b = data.borders || {};
+  borderV.value = b.v ?? b.all ?? '';
+  borderH.value = b.h ?? b.all ?? '';
+  const topVal = b.top ?? b.all ?? '';
+  const botVal = b.bottom ?? b.all ?? '';
+  borderOuter.value = topVal === botVal ? topVal : '';
+  borderHead.value = b.head ?? b.all ?? '';
 
   const mergeCells = {};
   for (let r = 0; r < rows; r++) {
@@ -2641,6 +2675,37 @@ byId('table-format-select').addEventListener('change', (event) => {
   data.format = event.target.value;
   applyTableEdit(token, data, true);
 });
+
+const updateTableBorder = (mutate) => {
+  const token = getTableTokens()[selectedTableIndex];
+  if (!token) return;
+  const data = cloneTableData(token);
+  const b = { ...(data.borders || {}) };
+  if (b.all) {
+    b.v ??= b.all;
+    b.h ??= b.all;
+    b.top ??= b.all;
+    b.bottom ??= b.all;
+    b.head ??= b.all;
+    delete b.all;
+  }
+  mutate(b);
+  data.borders = b;
+  applyTableEdit(token, data, false);
+};
+byId('table-border-v').addEventListener('change', (event) => updateTableBorder((b) => {
+  if (event.target.value) b.v = event.target.value; else delete b.v;
+}));
+byId('table-border-h').addEventListener('change', (event) => updateTableBorder((b) => {
+  if (event.target.value) b.h = event.target.value; else delete b.h;
+}));
+byId('table-border-outer').addEventListener('change', (event) => updateTableBorder((b) => {
+  if (event.target.value) { b.top = event.target.value; b.bottom = event.target.value; }
+  else { delete b.top; delete b.bottom; }
+}));
+byId('table-border-head').addEventListener('change', (event) => updateTableBorder((b) => {
+  if (event.target.value) b.head = event.target.value; else delete b.head;
+}));
 
 byId('table-align-group').addEventListener('click', (event) => {
   const button = event.target.closest('[data-align]');

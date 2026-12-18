@@ -349,6 +349,13 @@ md.renderer.rules.rd_mermaid = (tokens, index, _options, env) => {
   return `<figure class="${cls}"${id}${tokenRange(tokens[index], env)}><pre class="rd-mermaid">${escape(target.content)}</pre>${target.anchor ? caption('figcaption', target, env) : ''}</figure>\n`;
 };
 
+const tableBorderCss = {
+  none: 'none',
+  normal: '.5pt solid #444',
+  double: '2.5pt double #222',
+  bold: '1.5pt solid #222',
+};
+
 md.renderer.rules.rd_table = (tokens, index, _options, env) => {
   const target = tokens[index].meta;
   const rows = target.rows.map((row, rowIndex) => `<tr>${row.map((cell) => {
@@ -360,8 +367,22 @@ md.renderer.rules.rd_table = (tokens, index, _options, env) => {
   const styleVars = [
     target.padding ? `--rd-table-pad:${escape(target.padding)}` : '',
     target.margin ? `--rd-table-margin:${escape(target.margin)}` : '',
-  ].filter(Boolean).join(';');
-  const styleAttr = styleVars ? ` style="${styleVars}"` : '';
+  ];
+  if (target.borders) {
+    const { all, v, h, top, bottom, head } = target.borders;
+    const resolved = {
+      v: v ?? all,
+      h: h ?? all,
+      top: top ?? all,
+      bottom: bottom ?? all,
+      head: head ?? all,
+    };
+    for (const [key, val] of Object.entries(resolved)) {
+      if (val && tableBorderCss[val]) styleVars.push(`--rd-tbl-${key}:${tableBorderCss[val]}`);
+    }
+  }
+  const styleText = styleVars.filter(Boolean).join(';');
+  const styleAttr = styleText ? ` style="${styleText}"` : '';
   return `<div class="rd-table" id="${target.anchor}"${styleAttr}${tokenRange(tokens[index], env)}>${caption('div', target, env, 'rd-table-caption')}<table><tbody>${rows.join('')}</tbody></table></div>\n`;
 };
 

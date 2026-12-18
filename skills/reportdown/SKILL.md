@@ -70,10 +70,13 @@ flowchart LR
 - パイプ表は 2 行目の `|---|---|` 区切り行を省略できます（配置指定 `:---`, `:---:`, `---:` を使いたい場合のみ記述）。
 - `csv` / `tsv` コードフェンスでも作表できます。
 - セル結合: 結合元セル末尾に `{r=2}`（縦結合）、`{c=2}`（横結合）、`{r=2 c=2}`。
-- キャプションと属性: `tbl: 表題`（または `表: 表題`）の末尾に `{tbl:id pad=... margin=...}` を指定できます。
+- キャプションと属性: `tbl: 表題`（または `表: 表題`）の末尾に `{tbl:id pad=... margin=... v=... h=... top=... bottom=... head=... border=...}` を指定できます。
   - `pad=`（`padding=` 可）: セル内余白（例: `pad=0.15em 0.5em`, `pad=4px 8px`）。
   - `margin=`: 表の上下余白（例: `margin=4mm 0`）。
   - 単位は `px`, `pt`, `em`, `rem`, `mm`, `cm`, `%`（単位省略時は `px`）。
+  - **罫線指定**（線種は `none` なし / `normal` 通常 / `double` 二重線 / `bold` 太線）:
+    - 規定: 縦線なし（`v=none`）、表の上下が太線（`top=bold bottom=bold`）、1行目の下罫線が二重線（`head=double`）、データ行間が通常線（`h=normal`）。
+    - `border=`（`b=`）で全体を一括指定でき、個別の `v=` / `h=` / `top=` / `bottom=` / `head=` で部分上書きできます（例: `{border=normal}`、`{v=normal h=none}`）。
 
 ```markdown
 項目 | 電圧 `V [V]` | 電流 `I [mA]`
