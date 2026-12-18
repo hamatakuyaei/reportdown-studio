@@ -349,13 +349,6 @@ md.renderer.rules.rd_mermaid = (tokens, index, _options, env) => {
   return `<figure class="${cls}"${id}${tokenRange(tokens[index], env)}><pre class="rd-mermaid">${escape(target.content)}</pre>${target.anchor ? caption('figcaption', target, env) : ''}</figure>\n`;
 };
 
-const tableBorderCss = {
-  none: 'none',
-  normal: 'var(--rd-border-normal)',
-  double: 'var(--rd-border-double)',
-  bold: 'var(--rd-border-bold)',
-};
-
 md.renderer.rules.rd_table = (tokens, index, _options, env) => {
   const target = tokens[index].meta;
   const rows = target.rows.map((row, rowIndex) => `<tr>${row.map((cell) => {
@@ -364,10 +357,12 @@ md.renderer.rules.rd_table = (tokens, index, _options, env) => {
     const align = cell.alignment ? ` class="rd-align-${cell.alignment}"` : '';
     return `<${tag}${span}${align}>${inline(cell.tokens, env)}</${tag}>`;
   }).join('')}</tr>`);
-  const styleVars = [
+  const styleText = [
     target.padding ? `--rd-table-pad:${escape(target.padding)}` : '',
     target.margin ? `--rd-table-margin:${escape(target.margin)}` : '',
-  ];
+  ].filter(Boolean).join(';');
+  const styleAttr = styleText ? ` style="${styleText}"` : '';
+  const borderAttrs = [];
   if (target.borders) {
     const { all, v, h, top, bottom, head } = target.borders;
     const resolved = {
@@ -378,12 +373,10 @@ md.renderer.rules.rd_table = (tokens, index, _options, env) => {
       head: head ?? all,
     };
     for (const [key, val] of Object.entries(resolved)) {
-      if (val && tableBorderCss[val]) styleVars.push(`--rd-tbl-${key}:${tableBorderCss[val]}`);
+      if (val) borderAttrs.push(` data-tbl-${key}="${escape(val)}"`);
     }
   }
-  const styleText = styleVars.filter(Boolean).join(';');
-  const styleAttr = styleText ? ` style="${styleText}"` : '';
-  return `<div class="rd-table" id="${target.anchor}"${styleAttr}${tokenRange(tokens[index], env)}>${caption('div', target, env, 'rd-table-caption')}<table><tbody>${rows.join('')}</tbody></table></div>\n`;
+  return `<div class="rd-table" id="${target.anchor}"${borderAttrs.join('')}${styleAttr}${tokenRange(tokens[index], env)}>${caption('div', target, env, 'rd-table-caption')}<table><tbody>${rows.join('')}</tbody></table></div>\n`;
 };
 
 md.renderer.rules.rd_equation = (tokens, index, _options, env) => {

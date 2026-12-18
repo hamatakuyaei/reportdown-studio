@@ -40,10 +40,10 @@ export const defaultPaperCss = `
 .rd-layout .rd-content figcaption { margin-top: .45em; }
 .rd-layout .rd-content .rd-table-caption { margin-bottom: .45em; }
 .rd-layout .rd-content table { border-collapse: collapse; margin: 0 auto; font-size: 10.5pt; max-width: 100%; }
-.rd-layout .rd-content .rd-table table { border-top: var(--rd-tbl-top, var(--rd-border-bold)); border-bottom: var(--rd-tbl-bottom, var(--rd-border-bold)); border-left: var(--rd-tbl-v, none); border-right: var(--rd-tbl-v, none); }
-.rd-layout .rd-content .rd-table :is(th, td) { border-top: none; border-bottom: var(--rd-tbl-h, var(--rd-border-normal)); border-left: var(--rd-tbl-v, none); border-right: var(--rd-tbl-v, none); padding: var(--rd-table-pad, .22em .85em); }
-.rd-layout .rd-content .rd-table tbody > tr:first-child > :is(th, td) { border-top: var(--rd-tbl-top, var(--rd-border-bold)); border-bottom: var(--rd-tbl-head, var(--rd-border-double)); }
-.rd-layout .rd-content .rd-table tbody > tr:last-child > :is(th, td) { border-bottom: var(--rd-tbl-bottom, var(--rd-border-bold)); }
+.rd-layout .rd-content .rd-table table { border-top: var(--rd-border-bold); border-bottom: var(--rd-border-bold); border-left: none; border-right: none; }
+.rd-layout .rd-content .rd-table :is(th, td) { border-top: none; border-bottom: var(--rd-border-normal); border-left: none; border-right: none; padding: var(--rd-table-pad, .22em .85em); }
+.rd-layout .rd-content .rd-table tbody > tr:first-child > :is(th, td) { border-top: var(--rd-border-bold); border-bottom: var(--rd-border-normal); box-shadow: var(--rd-double-bottom); padding-bottom: calc(.22em + 2.5pt); }
+.rd-layout .rd-content .rd-table tbody > tr:last-child > :is(th, td) { border-bottom: var(--rd-border-bold); box-shadow: none; }
 .rd-layout .rd-content th { font-weight: 700; }
 .rd-layout .rd-content ul, .rd-layout .rd-content ol { padding-left: 1.9em; }
 .rd-layout .rd-content :is(.rd-numbered-list, .rd-bibliography) { padding-left: 3em; }
