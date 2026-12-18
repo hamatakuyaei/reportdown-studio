@@ -149,13 +149,25 @@ export async function layOutReport(html, staging, preview, isCurrent) {
       if ((block.chapter || block.pageBreak || page.sheet.classList.contains('rd-oversized')) && page.content.childElementCount) nextPage();
       if (block.pageBreak) continue;
       page.content.append(block.element);
-      if (!fits() && page.content.childElementCount > 1) {
-        nextPage();
-        page.content.append(block.element);
-      }
       if (!fits()) {
-        oversized++;
-        page.sheet.classList.add('rd-oversized');
+        const tableWrapper = findTableElement(block.element);
+        const canSplitTable = Boolean(tableWrapper && tableWrapper.querySelector('tbody')?.rows.length >= 3);
+        const tallerThanPage = block.element.getBoundingClientRect().height > page.content.clientHeight + 1;
+        if (page.content.childElementCount > 1 && (!canSplitTable || !tallerThanPage)) {
+          nextPage();
+          page.content.append(block.element);
+        }
+        if (!fits()) {
+          const splitResult = canSplitTable
+            ? splitTableAcrossPages(block.element, tableWrapper, () => page, nextPage, fits)
+            : null;
+          if (splitResult) {
+            oversized += splitResult.oversized;
+          } else {
+            oversized++;
+            page.sheet.classList.add('rd-oversized');
+          }
+        }
       }
     }
     const issues = [...layout.querySelectorAll('.rd-diagram-error')].map(() => 'Mermaid の図を描画できませんでした。');
@@ -249,4 +261,218 @@ function alignEquationNumbers(root) {
     eq.dataset.eqMultiline = 'true';
     num.style.setProperty('--rd-eq-num-y', `${offsetY.toFixed(2)}px`);
   }
+}
+
+export function groupTableRows(rows) {
+  const groups = [];
+  let index = 0;
+  while (index < rows.length) {
+    let end = index;
+    for (let r = index; r <= end && r < rows.length; r++) {
+      for (const cell of rows[r].cells) {
+        const span = Math.max(1, Number(cell.getAttribute?.('rowspan') ?? cell.rowSpan) || 1);
+        end = Math.max(end, Math.min(rows.length - 1, r + span - 1));
+      }
+    }
+    groups.push(rows.slice(index, end + 1));
+    index = end + 1;
+  }
+  return groups;
+}
+
+function findTableElement(blockElement) {
+  if (blockElement.classList.contains('rd-table')) return blockElement;
+  if (blockElement.classList.contains('rd-keep-heading') && blockElement.lastElementChild?.classList.contains('rd-table')) {
+    return blockElement.lastElementChild;
+  }
+  return null;
+}
+
+function measureColumnWidths(tableEl) {
+  const occupied = [];
+  const widths = [];
+  let maxCols = 0;
+  for (let r = 0; r < tableEl.rows.length; r++) {
+    occupied[r] ??= new Set();
+    let col = 0;
+    for (const cell of tableEl.rows[r].cells) {
+      while (occupied[r].has(col)) col++;
+      const rowspan = Math.max(1, Number(cell.getAttribute('rowspan')) || 1);
+      const colspan = Math.max(1, Number(cell.getAttribute('colspan')) || 1);
+      for (let rr = r; rr < r + rowspan; rr++) {
+        occupied[rr] ??= new Set();
+        for (let cc = col; cc < col + colspan; cc++) occupied[rr].add(cc);
+      }
+      if (colspan === 1 && widths[col] == null) {
+        const width = cell.getBoundingClientRect().width;
+        if (width > 0) widths[col] = width;
+      }
+      col += colspan;
+      maxCols = Math.max(maxCols, col);
+    }
+  }
+  if (!maxCols) return null;
+  for (let c = 0; c < maxCols; c++) {
+    if (widths[c] == null) return null;
+  }
+  return widths;
+}
+
+function applyColumnWidths(tableEl, colWidths) {
+  if (!colWidths?.length) return;
+  tableEl.querySelector(':scope > colgroup')?.remove();
+  const colgroup = document.createElement('colgroup');
+  for (const width of colWidths) {
+    const col = document.createElement('col');
+    col.style.width = `${width.toFixed(2)}px`;
+    colgroup.append(col);
+  }
+  tableEl.prepend(colgroup);
+}
+
+function cloneHeaderRow(row) {
+  const clone = row.cloneNode(true);
+  for (const el of clone.querySelectorAll('[id]')) el.removeAttribute('id');
+  return clone;
+}
+
+function appendGroupsToBody(tbody, bodyGroups, start, count) {
+  for (let i = 0; i < count; i++) {
+    for (const tr of bodyGroups[start + i]) tbody.append(tr);
+  }
+}
+
+function removeGroupFromBody(group) {
+  for (const tr of group) tr.remove();
+}
+
+function fillTableChunk(tbody, bodyGroups, groupHeights, cursor, getPage, fits) {
+  // Always keep at least 1 body group per page to guarantee forward progress.
+  appendGroupsToBody(tbody, bodyGroups, cursor, 1);
+  let count = 1;
+  if (fits() && cursor + count < bodyGroups.length) {
+    const page = getPage();
+    let remaining = Math.max(0, page.content.clientHeight - page.content.scrollHeight);
+    let extra = 0;
+    while (cursor + count + extra < bodyGroups.length) {
+      const h = groupHeights[cursor + count + extra];
+      if (h > remaining) break;
+      remaining -= h;
+      extra++;
+    }
+    if (extra > 0) {
+      appendGroupsToBody(tbody, bodyGroups, cursor + count, extra);
+      count += extra;
+    }
+    while (!fits() && count > 1) {
+      count--;
+      removeGroupFromBody(bodyGroups[cursor + count]);
+    }
+    while (fits() && cursor + count < bodyGroups.length) {
+      appendGroupsToBody(tbody, bodyGroups, cursor + count, 1);
+      if (!fits()) {
+        removeGroupFromBody(bodyGroups[cursor + count]);
+        break;
+      }
+      count++;
+    }
+  }
+  return count;
+}
+
+function splitTableAcrossPages(blockElement, tableWrapper, getPage, nextPage, fits) {
+  const tableEl = tableWrapper.querySelector('table');
+  const tbody = tableEl?.querySelector('tbody');
+  if (!tableEl || !tbody) return null;
+
+  const groups = groupTableRows([...tbody.rows]);
+  if (groups.length < 3) {
+    if (getPage().content.childElementCount > 1) {
+      nextPage();
+      getPage().content.append(blockElement);
+    }
+    return fits() ? { oversized: 0 } : null;
+  }
+
+  const headerGroup = groups[0];
+  const bodyGroups = groups.slice(1);
+  const colWidths = measureColumnWidths(tableEl);
+  const groupHeights = bodyGroups.map((group) => (
+    group.reduce((sum, tr) => sum + tr.getBoundingClientRect().height, 0)
+  ));
+  const origCaption = tableWrapper.querySelector(':scope > .rd-table-caption');
+  const origStart = tableWrapper.dataset.sourceStart ? Number(tableWrapper.dataset.sourceStart) : null;
+  const origEnd = tableWrapper.dataset.sourceEnd ? Number(tableWrapper.dataset.sourceEnd) : null;
+
+  applyColumnWidths(tableEl, colWidths);
+  tbody.replaceChildren(...headerGroup);
+  appendGroupsToBody(tbody, bodyGroups, 0, 1);
+
+  if (!fits() && getPage().content.childElementCount > 1) {
+    nextPage();
+    getPage().content.append(blockElement);
+  }
+
+  let chunkOversized = 0;
+  const chunks = [];
+
+  // Re-evaluate first chunk from header + first body group (remove bodyGroups[0] first so fillTableChunk manages it uniformly).
+  removeGroupFromBody(bodyGroups[0]);
+  const firstCount = fillTableChunk(tbody, bodyGroups, groupHeights, 0, getPage, fits);
+  if (!fits()) {
+    chunkOversized++;
+    getPage().sheet.classList.add('rd-oversized');
+  }
+  chunks.push({ wrapper: tableWrapper, start: 0, end: firstCount });
+
+  let cursor = firstCount;
+  while (cursor < bodyGroups.length) {
+    nextPage();
+    const cont = tableWrapper.cloneNode(false);
+    cont.removeAttribute('id');
+    cont.dataset.continued = 'true';
+    if (origCaption) {
+      const cap = origCaption.cloneNode(true);
+      const span = cap.querySelector('span');
+      if (span) {
+        span.append('（続き）');
+      } else {
+        const suffix = document.createElement('span');
+        suffix.textContent = '（続き）';
+        cap.append(' ', suffix);
+      }
+      cont.append(cap);
+    }
+    const contTable = document.createElement('table');
+    applyColumnWidths(contTable, colWidths);
+    const contTbody = document.createElement('tbody');
+    contTbody.append(...headerGroup.map(cloneHeaderRow));
+    contTable.append(contTbody);
+    cont.append(contTable);
+    getPage().content.append(cont);
+
+    const count = fillTableChunk(contTbody, bodyGroups, groupHeights, cursor, getPage, fits);
+    if (!fits()) {
+      chunkOversized++;
+      getPage().sheet.classList.add('rd-oversized');
+    }
+    chunks.push({ wrapper: cont, start: cursor, end: cursor + count });
+    cursor += count;
+  }
+
+  if (origStart != null && origEnd != null && origEnd >= origStart) {
+    const span = origEnd - origStart + 1;
+    const total = bodyGroups.length;
+    for (let i = 0; i < chunks.length; i++) {
+      const chunk = chunks[i];
+      const startLine = origStart + Math.floor((chunk.start / total) * span);
+      const endLine = i === chunks.length - 1
+        ? origEnd
+        : Math.max(startLine, origStart + Math.floor((chunk.end / total) * span) - 1);
+      chunk.wrapper.dataset.sourceStart = String(Math.min(startLine, origEnd));
+      chunk.wrapper.dataset.sourceEnd = String(Math.min(endLine, origEnd));
+    }
+  }
+
+  return { oversized: chunkOversized };
 }
