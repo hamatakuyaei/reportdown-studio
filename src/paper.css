@@ -79,6 +79,8 @@
 .rd-equation-number { grid-column: 3; text-align: right; line-height: 1.2; }
 .rd-equation[data-eq-multiline="true"] .rd-equation-number { margin-top: var(--rd-eq-num-y, 0px); }
 .rd-equation .katex-display { margin: 0; }
+.rd-layout .katex { font-size: 1.05em; }
+.rd-layout .katex-display > .katex { font-size: 1.15em; }
 .rd-citation { line-height: 0; }
 .rd-cover-sheet .rd-page-number { display: none; }
 .rd-cover { box-sizing: border-box; min-height: calc(var(--paper-height) - 2 * var(--paper-y) - 6mm); }
