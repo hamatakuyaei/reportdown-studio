@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { groupTableRows } from '../src/layout.js';
+import { groupTableRows, formatTablePartSuffix } from '../src/layout.js';
 
 const makeRow = (id, spans = [1]) => ({
   id,
@@ -36,4 +36,12 @@ test('groupTableRows clamps out-of-bounds rowspan safely to table end', () => {
   const rows = [makeRow('h'), makeRow('r1', [10]), makeRow('r2')];
   const groups = groupTableRows(rows);
   assert.deepEqual(groups.map((g) => g.map((r) => r.id)), [['h'], ['r1', 'r2']]);
+});
+
+test('formatTablePartSuffix formats split table captions as (a), (b), ..., (aa)', () => {
+  assert.equal(formatTablePartSuffix(0), '(a)');
+  assert.equal(formatTablePartSuffix(1), '(b)');
+  assert.equal(formatTablePartSuffix(2), '(c)');
+  assert.equal(formatTablePartSuffix(25), '(z)');
+  assert.equal(formatTablePartSuffix(26), '(aa)');
 });

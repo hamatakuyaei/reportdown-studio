@@ -380,6 +380,29 @@ function fillTableChunk(tbody, bodyGroups, groupHeights, cursor, getPage, fits) 
   return count;
 }
 
+export function formatTablePartSuffix(index) {
+  let n = index;
+  let letters = '';
+  do {
+    letters = String.fromCharCode(97 + (n % 26)) + letters;
+    n = Math.floor(n / 26) - 1;
+  } while (n >= 0);
+  return `(${letters})`;
+}
+
+function appendTablePartSuffix(captionEl, index) {
+  if (!captionEl) return;
+  const suffix = formatTablePartSuffix(index);
+  const span = captionEl.querySelector(':scope > span');
+  if (span) {
+    span.append(` ${suffix}`);
+  } else {
+    const label = document.createElement('span');
+    label.textContent = suffix;
+    captionEl.append(' ', label);
+  }
+}
+
 function splitTableAcrossPages(blockElement, tableWrapper, getPage, nextPage, fits) {
   const tableEl = tableWrapper.querySelector('table');
   const tbody = tableEl?.querySelector('tbody');
@@ -433,14 +456,7 @@ function splitTableAcrossPages(blockElement, tableWrapper, getPage, nextPage, fi
     cont.dataset.continued = 'true';
     if (origCaption) {
       const cap = origCaption.cloneNode(true);
-      const span = cap.querySelector('span');
-      if (span) {
-        span.append('（続き）');
-      } else {
-        const suffix = document.createElement('span');
-        suffix.textContent = '（続き）';
-        cap.append(' ', suffix);
-      }
+      appendTablePartSuffix(cap, chunks.length);
       cont.append(cap);
     }
     const contTable = document.createElement('table');
@@ -458,6 +474,10 @@ function splitTableAcrossPages(blockElement, tableWrapper, getPage, nextPage, fi
     }
     chunks.push({ wrapper: cont, start: cursor, end: cursor + count });
     cursor += count;
+  }
+
+  if (chunks.length > 1 && origCaption) {
+    appendTablePartSuffix(origCaption, 0);
   }
 
   if (origStart != null && origEnd != null && origEnd >= origStart) {
