@@ -403,18 +403,63 @@ function appendTablePartSuffix(captionEl, index) {
   }
 }
 
+export function collectBottomEdgeCells(rows) {
+  const occupied = [];
+  const totalRows = rows.length;
+  const bottomCells = [];
+  for (let r = 0; r < totalRows; r++) {
+    occupied[r] ??= new Set();
+    let col = 0;
+    for (const cell of rows[r].cells) {
+      while (occupied[r].has(col)) col++;
+      const rowspan = Math.max(1, Number(cell.getAttribute?.('rowspan') ?? cell.rowSpan) || 1);
+      const colspan = Math.max(1, Number(cell.getAttribute?.('colspan') ?? cell.colSpan) || 1);
+      for (let rr = r; rr < Math.min(totalRows, r + rowspan); rr++) {
+        occupied[rr] ??= new Set();
+        for (let cc = col; cc < col + colspan; cc++) occupied[rr].add(cc);
+      }
+      if (r + rowspan >= totalRows) {
+        bottomCells.push({ cell, colStart: col, colEnd: col + colspan - 1, isLastRow: r === totalRows - 1 });
+      }
+      col += colspan;
+    }
+  }
+  return bottomCells;
+}
+
+function applySplitBottomBorders(chunkWrapper, origBottomByCol) {
+  const tbody = chunkWrapper.querySelector('tbody');
+  if (!tbody) return;
+  for (const item of collectBottomEdgeCells([...tbody.rows])) {
+    const origBb = origBottomByCol.get(item.colStart) ?? null;
+    if (origBb) {
+      item.cell.dataset.bb = origBb;
+    } else {
+      delete item.cell.dataset.bb;
+      if (!item.isLastRow) item.cell.dataset.rdChunkBottom = 'true';
+    }
+  }
+}
+
 function splitTableAcrossPages(blockElement, tableWrapper, getPage, nextPage, fits) {
   const tableEl = tableWrapper.querySelector('table');
   const tbody = tableEl?.querySelector('tbody');
   if (!tableEl || !tbody) return null;
 
-  const groups = groupTableRows([...tbody.rows]);
+  const allRows = [...tbody.rows];
+  const groups = groupTableRows(allRows);
   if (groups.length < 3) {
     if (getPage().content.childElementCount > 1) {
       nextPage();
       getPage().content.append(blockElement);
     }
     return fits() ? { oversized: 0 } : null;
+  }
+
+  const origBottomByCol = new Map();
+  for (const item of collectBottomEdgeCells(allRows)) {
+    const bb = item.cell.dataset?.bb ?? item.cell.getAttribute?.('data-bb') ?? null;
+    for (let c = item.colStart; c <= item.colEnd; c++) origBottomByCol.set(c, bb);
   }
 
   const headerGroup = groups[0];
@@ -476,8 +521,11 @@ function splitTableAcrossPages(blockElement, tableWrapper, getPage, nextPage, fi
     cursor += count;
   }
 
-  if (chunks.length > 1 && origCaption) {
-    appendTablePartSuffix(origCaption, 0);
+  if (chunks.length > 1) {
+    if (origCaption) appendTablePartSuffix(origCaption, 0);
+    for (let i = 0; i < chunks.length - 1; i++) {
+      applySplitBottomBorders(chunks[i].wrapper, origBottomByCol);
+    }
   }
 
   if (origStart != null && origEnd != null && origEnd >= origStart) {

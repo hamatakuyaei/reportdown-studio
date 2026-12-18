@@ -30,10 +30,10 @@
 .rd-layout .rd-content .rd-table[data-tbl-v="bold"] :is(table, th, td) { border-left: var(--rd-border-bold) !important; border-right: var(--rd-border-bold) !important; }
 .rd-layout .rd-content .rd-table[data-tbl-v="double"] :is(table, th, td) { border-left: var(--rd-border-normal) !important; border-right: var(--rd-border-normal) !important; box-shadow: var(--rd-double-v) !important; }
 .rd-layout .rd-content .rd-table[data-tbl-h] tbody > tr:not(:first-child) > :is(th, td) { border-top: none !important; }
-.rd-layout .rd-content .rd-table[data-tbl-h="none"] tbody > tr:not(:first-child):not(:last-child) > :is(th, td) { border-bottom: none !important; box-shadow: none !important; }
-.rd-layout .rd-content .rd-table[data-tbl-h="normal"] tbody > tr:not(:first-child):not(:last-child) > :is(th, td) { border-bottom: var(--rd-border-normal) !important; box-shadow: none !important; }
-.rd-layout .rd-content .rd-table[data-tbl-h="bold"] tbody > tr:not(:first-child):not(:last-child) > :is(th, td) { border-bottom: var(--rd-border-bold) !important; box-shadow: none !important; }
-.rd-layout .rd-content .rd-table[data-tbl-h="double"] tbody > tr:not(:first-child):not(:last-child) > :is(th, td) { border-bottom: var(--rd-border-normal) !important; box-shadow: var(--rd-double-bottom) !important; }
+.rd-layout .rd-content .rd-table[data-tbl-h="none"] tbody > tr:not(:first-child):not(:last-child) > :is(th, td):not([data-rd-chunk-bottom="true"]) { border-bottom: none !important; box-shadow: none !important; }
+.rd-layout .rd-content .rd-table[data-tbl-h="normal"] tbody > tr:not(:first-child):not(:last-child) > :is(th, td):not([data-rd-chunk-bottom="true"]) { border-bottom: var(--rd-border-normal) !important; box-shadow: none !important; }
+.rd-layout .rd-content .rd-table[data-tbl-h="bold"] tbody > tr:not(:first-child):not(:last-child) > :is(th, td):not([data-rd-chunk-bottom="true"]) { border-bottom: var(--rd-border-bold) !important; box-shadow: none !important; }
+.rd-layout .rd-content .rd-table[data-tbl-h="double"] tbody > tr:not(:first-child):not(:last-child) > :is(th, td):not([data-rd-chunk-bottom="true"]) { border-bottom: var(--rd-border-normal) !important; box-shadow: var(--rd-double-bottom) !important; }
 .rd-layout .rd-content .rd-table[data-tbl-top="none"] :is(table, tbody > tr:first-child > :is(th, td)) { border-top: none !important; }
 .rd-layout .rd-content .rd-table[data-tbl-top="normal"] :is(table, tbody > tr:first-child > :is(th, td)) { border-top: var(--rd-border-normal) !important; }
 .rd-layout .rd-content .rd-table[data-tbl-top="bold"] :is(table, tbody > tr:first-child > :is(th, td)) { border-top: var(--rd-border-bold) !important; }
@@ -42,10 +42,10 @@
 .rd-layout .rd-content .rd-table[data-tbl-head="normal"] tbody > tr:first-child > :is(th, td) { border-bottom: var(--rd-border-normal) !important; box-shadow: none !important; }
 .rd-layout .rd-content .rd-table[data-tbl-head="bold"] tbody > tr:first-child > :is(th, td) { border-bottom: var(--rd-border-bold) !important; box-shadow: none !important; }
 .rd-layout .rd-content .rd-table[data-tbl-head="double"] tbody > tr:first-child > :is(th, td) { border-bottom: var(--rd-border-normal) !important; box-shadow: var(--rd-double-bottom) !important; padding-bottom: calc(.22em + 2.5pt); }
-.rd-layout .rd-content .rd-table[data-tbl-bottom="none"] :is(table, tbody > tr:last-child > :is(th, td)) { border-bottom: none !important; box-shadow: none !important; }
-.rd-layout .rd-content .rd-table[data-tbl-bottom="normal"] :is(table, tbody > tr:last-child > :is(th, td)) { border-bottom: var(--rd-border-normal) !important; box-shadow: none !important; }
-.rd-layout .rd-content .rd-table[data-tbl-bottom="bold"] :is(table, tbody > tr:last-child > :is(th, td)) { border-bottom: var(--rd-border-bold) !important; box-shadow: none !important; }
-.rd-layout .rd-content .rd-table[data-tbl-bottom="double"] :is(table, tbody > tr:last-child > :is(th, td)) { border-bottom: var(--rd-border-normal) !important; box-shadow: var(--rd-double-bottom) !important; }
+.rd-layout .rd-content .rd-table[data-tbl-bottom="none"] :is(table, tbody > tr:last-child > :is(th, td), [data-rd-chunk-bottom="true"]) { border-bottom: none !important; box-shadow: none !important; }
+.rd-layout .rd-content .rd-table[data-tbl-bottom="normal"] :is(table, tbody > tr:last-child > :is(th, td), [data-rd-chunk-bottom="true"]) { border-bottom: var(--rd-border-normal) !important; box-shadow: none !important; }
+.rd-layout .rd-content .rd-table[data-tbl-bottom="bold"] :is(table, tbody > tr:last-child > :is(th, td), [data-rd-chunk-bottom="true"]) { border-bottom: var(--rd-border-bold) !important; box-shadow: none !important; }
+.rd-layout .rd-content .rd-table[data-tbl-bottom="double"] :is(table, tbody > tr:last-child > :is(th, td), [data-rd-chunk-bottom="true"]) { border-bottom: var(--rd-border-normal) !important; box-shadow: var(--rd-double-bottom) !important; }
 .rd-layout .rd-content .rd-table :is(th, td)[data-bt="none"] { border-top: none !important; }
 .rd-layout .rd-content .rd-table :is(th, td)[data-bt="normal"] { border-top: var(--rd-border-normal) !important; }
 .rd-layout .rd-content .rd-table :is(th, td)[data-bt="bold"] { border-top: var(--rd-border-bold) !important; }
@@ -118,7 +118,7 @@
   .rd-layout:not([data-replace-css="true"]) .rd-content .rd-table table { border-top: var(--rd-border-bold); border-bottom: var(--rd-border-bold); border-left: none; border-right: none; }
   .rd-layout:not([data-replace-css="true"]) .rd-content .rd-table :is(th, td) { border-top: none; border-bottom: var(--rd-border-normal); border-left: none; border-right: none; padding: var(--rd-table-pad, .22em .85em); }
   .rd-layout:not([data-replace-css="true"]) .rd-content .rd-table tbody > tr:first-child > :is(th, td) { border-top: var(--rd-border-bold); border-bottom: var(--rd-border-normal); box-shadow: var(--rd-double-bottom); padding-bottom: calc(.22em + 2.5pt); }
-  .rd-layout:not([data-replace-css="true"]) .rd-content .rd-table tbody > tr:last-child > :is(th, td) { border-bottom: var(--rd-border-bold); box-shadow: none; }
+  .rd-layout:not([data-replace-css="true"]) .rd-content .rd-table :is(tbody > tr:last-child > :is(th, td), [data-rd-chunk-bottom="true"]) { border-bottom: var(--rd-border-bold); box-shadow: none; }
   .rd-layout:not([data-replace-css="true"]) .rd-content th { font-weight: 700; }
   .rd-layout:not([data-replace-css="true"]) .rd-content ul, .rd-layout:not([data-replace-css="true"]) .rd-content ol { padding-left: 1.9em; }
   .rd-layout:not([data-replace-css="true"]) .rd-content :is(.rd-numbered-list, .rd-bibliography) { padding-left: 3em; }

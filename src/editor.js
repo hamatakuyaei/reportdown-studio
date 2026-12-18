@@ -49,6 +49,7 @@ document.querySelector('#app').innerHTML = `
       <button id="open-file" class="quiet" title="文書を開く">${icon('folder')}<span>開く</span></button>
       <button id="save-file" class="quiet" title="原稿を保存 (Ctrl+S)">${icon('save')}<span>原稿を保存</span></button>
       <button id="save-as" class="quiet" title="別名で保存 (Ctrl+Shift+S)"><span>別名で保存</span></button>
+      <button id="auto-save-toggle" class="quiet auto-save-btn" aria-pressed="false" title="編集時にローカルファイルへ自動保存"><span class="auto-save-dot" aria-hidden="true"></span><span>自動保存: OFF</span></button>
       <button id="github" class="quiet" title="GitHub で原稿を管理">${icon('git')}<span>GitHub</span></button>
       <button id="print" class="primary" title="印刷・PDF 保存 (Ctrl+P)">${icon('print')}<span>PDF 出力</span></button>
     </div>
@@ -478,6 +479,7 @@ const editorExtensions = [
       pending = pending.compose(update.changes);
       skipAutomation = update.transactions.some((transaction) => transaction.isUserEvent('undo') || transaction.isUserEvent('redo'));
       saveDraft();
+      scheduleAutoSave();
     }
     const needsBinding = update.state.selection.main.empty && model.references.some(({ type }) => type === 'rd_number');
     if (!update.view.composing && (update.docChanged || !pending.empty || needsBinding)) queueRefresh();
@@ -495,13 +497,88 @@ function showCaret(state) {
   byId('caret').textContent = `行 ${line.number} · 列 ${position - line.from + 1}`;
 }
 
-function saveDraft() {
+const autoSaveStorageKey = 'reportdown.autoSave';
+let autoSaveEnabled = (() => {
+  try { return localStorage.getItem(autoSaveStorageKey) === 'true'; } catch { return false; }
+})();
+let autoSaveTimer = 0;
+let lastSavedLocalSource = null;
+
+function formatSaveTime(date = new Date()) {
+  const pad = (n) => String(n).padStart(2, '0');
+  return `${pad(date.getHours())}:${pad(date.getMinutes())}:${pad(date.getSeconds())}`;
+}
+
+function updateAutoSaveButton() {
+  const button = byId('auto-save-toggle');
+  if (!button) return;
+  button.setAttribute('aria-pressed', String(autoSaveEnabled));
+  const label = button.querySelector('span:last-child');
+  if (label) label.textContent = autoSaveEnabled ? '自動保存: ON' : '自動保存: OFF';
+}
+
+function scheduleAutoSave(delay = 1500) {
+  clearTimeout(autoSaveTimer);
+  if (!autoSaveEnabled || !localBinding) return;
+  autoSaveTimer = window.setTimeout(() => { void runAutoSave(); }, delay);
+}
+
+async function runAutoSave() {
+  clearTimeout(autoSaveTimer);
+  if (!autoSaveEnabled || !localBinding) return;
+  if (fileBusy || view.composing) {
+    scheduleAutoSave(800);
+    return;
+  }
+  const source = view.state.doc.toString();
+  if (source === lastSavedLocalSource) return;
+  fileBusy = true;
+  const revision = documentRevision;
+  const binding = localBinding;
+  try {
+    const perm = typeof binding.handle?.queryPermission === 'function'
+      ? await binding.handle.queryPermission({ mode: 'readwrite' })
+      : 'granted';
+    if (perm !== 'granted') {
+      if (revision === documentRevision) {
+        byId('save-status').textContent = '自動保存には一度 Ctrl+S で保存を許可してください';
+      }
+      return;
+    }
+    if (revision !== documentRevision) return;
+    const saved = await writeLocalFile(binding.handle, source, binding.original);
+    if (revision !== documentRevision) return;
+    localBinding = saved;
+    lastSavedLocalSource = source;
+    fileName = binding.handle.name;
+    saveDraft(true);
+    const upToDate = view.state.doc.toString() === source;
+    byId('save-status').textContent = upToDate
+      ? `自動保存済み (${formatSaveTime()})`
+      : '自動保存後に原稿が変更されました';
+    if (!upToDate) scheduleAutoSave(1000);
+  } catch (error) {
+    if (error.name !== 'AbortError' && revision === documentRevision) {
+      byId('save-status').textContent = error.name === 'Error'
+        ? `自動保存を中断: ${error.message}`
+        : '自動保存に失敗しました';
+    }
+  } finally {
+    fileBusy = false;
+  }
+}
+
+function saveDraft(silent = false) {
   byId('filename').textContent = fileName;
   try {
     localStorage.setItem(storageKey, JSON.stringify({ fileName, source: view.state.doc.toString(), github: githubBinding }));
-    byId('save-status').textContent = '下書きをこのブラウザーに保存済み';
+    if (!silent) {
+      byId('save-status').textContent = autoSaveEnabled && localBinding
+        ? '自動保存待機中…（下書き保存済み）'
+        : '下書きをこのブラウザーに保存済み';
+    }
   } catch {
-    byId('save-status').textContent = '下書きの自動保存が利用できません';
+    if (!silent) byId('save-status').textContent = '下書きの自動保存が利用できません';
   }
 }
 
@@ -1099,6 +1176,8 @@ function replaceDocument(source, name, binding = null, local = null, dir = '') {
   currentDir = dir;
   githubBinding = binding;
   localBinding = local;
+  clearTimeout(autoSaveTimer);
+  lastSavedLocalSource = local ? doc.source : null;
   saveDraft();
   showCaret(view.state);
   refresh(true, true);
@@ -1118,6 +1197,7 @@ const pickerAvailable = (method) => window.self === window.top && typeof window[
 
 async function saveFile(saveAs = false) {
   if (fileBusy) return;
+  clearTimeout(autoSaveTimer);
   fileBusy = true;
   const revision = documentRevision;
   const binding = saveAs ? null : localBinding;
@@ -1143,8 +1223,9 @@ async function saveFile(saveAs = false) {
     const saved = await writeLocalFile(handle, source, binding?.original);
     if (revision !== documentRevision) return;
     localBinding = saved;
+    lastSavedLocalSource = source;
     fileName = handle.name;
-    saveDraft();
+    saveDraft(true);
     byId('save-status').textContent = view.state.doc.toString() === source ? 'ローカルファイルに保存しました' : 'ファイル保存後に原稿が変更されました';
     await layout;
   } catch (error) {
@@ -2249,6 +2330,7 @@ function renderTableEditor(doc = model) {
         allowDeleteRow: true,
         allowDeleteColumn: true,
         allowRenameColumn: false,
+        allowExport: false,
         columnSorting: false,
         columnResize: true,
         rowResize: true,
@@ -2927,6 +3009,18 @@ document.addEventListener('pointerdown', (event) => {
   if (!borderPopover.hidden && !borderPopover.contains(event.target) && !borderMenuBtn.contains(event.target)) closeBorderPopover();
 });
 document.addEventListener('keydown', (event) => {
+  if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 's') {
+    event.preventDefault();
+    event.stopImmediatePropagation();
+    if (!byId('circuit-view').hidden && !event.shiftKey) {
+      void saveCurrentCircuit();
+    } else {
+      void saveFile(event.shiftKey);
+    }
+  }
+}, true);
+
+document.addEventListener('keydown', (event) => {
   if (event.key === 'Escape') {
     if (!referenceMenu.hidden) {
       closeReferenceMenu();
@@ -2943,15 +3037,41 @@ document.addEventListener('keydown', (event) => {
     event.preventDefault();
     printReport();
   }
-  if (event.key.toLowerCase() === 's') {
-    event.preventDefault();
-    if (!byId('circuit-view').hidden && !event.shiftKey) {
-      void saveCurrentCircuit();
+});
+
+byId('auto-save-toggle').addEventListener('click', async () => {
+  if (autoSaveEnabled) {
+    autoSaveEnabled = false;
+    clearTimeout(autoSaveTimer);
+    try { localStorage.setItem(autoSaveStorageKey, 'false'); } catch { /* ignore */ }
+    updateAutoSaveButton();
+    byId('save-status').textContent = '自動保存をオフにしました';
+    return;
+  }
+  if (!localBinding && pickerAvailable('showSaveFilePicker')) {
+    await saveFile(false);
+    if (!localBinding) return;
+  }
+  autoSaveEnabled = true;
+  try { localStorage.setItem(autoSaveStorageKey, 'true'); } catch { /* ignore */ }
+  updateAutoSaveButton();
+  if (localBinding) {
+    if (view.state.doc.toString() !== lastSavedLocalSource) {
+      void runAutoSave();
     } else {
-      saveFile(event.shiftKey);
+      byId('save-status').textContent = '自動保存が有効です';
     }
+  } else {
+    byId('save-status').textContent = 'ローカルファイルを開くと自動保存します（下書きは自動保存中）';
   }
 });
+
+document.addEventListener('visibilitychange', () => {
+  if (document.visibilityState === 'hidden' && autoSaveEnabled && localBinding) {
+    void runAutoSave();
+  }
+});
+
 document.querySelector('.mobile-modes').addEventListener('click', (event) => {
   const button = event.target.closest('[data-mode]');
   if (!button) return;
@@ -3016,6 +3136,7 @@ byId('template-input').addEventListener('change', async (event) => {
   }
 });
 renderTemplateOptions();
+updateAutoSaveButton();
 
 saveDraft();
 showCaret(view.state);

@@ -1,10 +1,10 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { groupTableRows, formatTablePartSuffix } from '../src/layout.js';
+import { groupTableRows, formatTablePartSuffix, collectBottomEdgeCells } from '../src/layout.js';
 
 const makeRow = (id, spans = [1]) => ({
   id,
-  cells: spans.map((rowSpan) => ({ rowSpan })),
+  cells: spans.map((rowSpan, idx) => ({ id: `${id}-c${idx}`, rowSpan })),
 });
 
 test('groupTableRows keeps individual rows separate when no rowspan crosses boundaries', () => {
@@ -44,4 +44,21 @@ test('formatTablePartSuffix formats split table captions as (a), (b), ..., (aa)'
   assert.equal(formatTablePartSuffix(2), '(c)');
   assert.equal(formatTablePartSuffix(25), '(z)');
   assert.equal(formatTablePartSuffix(26), '(aa)');
+});
+
+test('collectBottomEdgeCells identifies all cells touching the bottom edge including rowspan cells', () => {
+  const rows = [
+    makeRow('h', [1, 1, 1]),
+    makeRow('r1', [2, 1, 1]),
+    makeRow('r2', [1, 1]),
+  ];
+  const bottom = collectBottomEdgeCells(rows);
+  assert.deepEqual(
+    bottom.map(({ cell, colStart, colEnd, isLastRow }) => ({ id: cell.id, colStart, colEnd, isLastRow })),
+    [
+      { id: 'r1-c0', colStart: 0, colEnd: 0, isLastRow: false },
+      { id: 'r2-c0', colStart: 1, colEnd: 1, isLastRow: true },
+      { id: 'r2-c1', colStart: 2, colEnd: 2, isLastRow: true },
+    ],
+  );
 });

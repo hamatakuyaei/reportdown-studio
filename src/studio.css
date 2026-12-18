@@ -37,6 +37,11 @@ svg { width: 18px; height: 18px; flex: none; }
 .primary { color: #fff; background: var(--accent); padding-inline: 13px; margin-left: 5px; }
 .primary:hover { background: #1f3eac; }
 .primary:disabled { opacity: .6; }
+.auto-save-btn { border: 1px solid var(--line); background: #fff; font-size: 12px; gap: 6px; padding: 4px 10px; }
+.auto-save-btn[aria-pressed="true"] { border-color: #1e8e5a; background: #edf9f2; color: #16653e; }
+.auto-save-btn[aria-pressed="true"]:hover { background: #dff4e8; color: #145334; }
+.auto-save-dot { width: 7px; height: 7px; border-radius: 50%; background: #9aa7ba; flex: none; }
+.auto-save-btn[aria-pressed="true"] .auto-save-dot { background: #1e8e5a; box-shadow: 0 0 0 2px #1e8e5a30; }
 
 .workspace { position: relative; display: grid; grid-template-columns: var(--sidebar-width, 224px) 5px minmax(240px, var(--editor-ratio, 1fr)) 5px minmax(240px, var(--preview-ratio, 1.26fr)); min-height: 0; }
 .welcome-overlay {
