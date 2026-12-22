@@ -2954,10 +2954,7 @@ const applyCellBorderToSelection = (edge, style) => {
       if (doBottom) {
         setCellBorderSide(grid, r0, c0, 'b', style);
         if (style === 'none' && r1 + 1 < rows) {
-          for (let cc = c0; cc <= c1; cc++) {
-            const below = getCellAnchor(grid, r1 + 1, cc);
-            if (grid[below.r]?.[below.c]?.borders?.t) setCellBorderSide(grid, below.r, below.c, 't', 'none');
-          }
+          for (let cc = c0; cc <= c1; cc++) setCellBorderSide(grid, r1 + 1, cc, 't', 'none');
         }
       }
       if (doLeft) {
@@ -2969,10 +2966,7 @@ const applyCellBorderToSelection = (edge, style) => {
       if (doRight) {
         setCellBorderSide(grid, r0, c0, 'r', style);
         if (style === 'none' && c1 + 1 < cols) {
-          for (let rr = r0; rr <= r1; rr++) {
-            const right = getCellAnchor(grid, rr, c1 + 1);
-            if (grid[right.r]?.[right.c]?.borders?.l) setCellBorderSide(grid, right.r, right.c, 'l', 'none');
-          }
+          for (let rr = r0; rr <= r1; rr++) setCellBorderSide(grid, rr, c1 + 1, 'l', 'none');
         }
       }
     }
