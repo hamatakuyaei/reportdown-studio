@@ -429,12 +429,21 @@ const tableFoldService = foldService.of((state, _lineStart, lineEnd) => {
 });
 
 const tableFoldConfig = Prec.high(codeFolding({
-  placeholderDOM(cmView, onclick, range) {
-    const found = getTableRangesForState(cmView.state).find((r) => r.from === range.from && r.to === range.to);
+  preparePlaceholder(state, range) {
+    const found = getTableRangesForState(state).find((r) => r.from === range.from && r.to === range.to);
+    return found ? formatTableFoldLabel(found) : null;
+  },
+  placeholderDOM(_cmView, onclick, prepared) {
     const el = document.createElement('span');
-    el.className = found ? 'cm-foldPlaceholder rd-table-fold-pill' : 'cm-foldPlaceholder';
-    el.textContent = found ? formatTableFoldLabel(found) : '…';
-    el.title = found ? 'クリックで表を展開' : 'クリックで展開';
+    if (typeof prepared === 'string' && prepared) {
+      el.className = 'cm-foldPlaceholder rd-table-fold-pill';
+      el.textContent = prepared;
+      el.title = 'クリックで表を展開';
+    } else {
+      el.className = 'cm-foldPlaceholder';
+      el.textContent = '…';
+      el.title = 'クリックで展開';
+    }
     el.addEventListener('click', onclick);
     return el;
   },
