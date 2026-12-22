@@ -1,6 +1,6 @@
 const anchorOffset = (height) => Math.min(120, height * 0.22);
 
-export function connectScroll(view, preview, isCurrent) {
+export function connectScroll(view, preview, isCurrent, isEnabled = () => true) {
   const editor = view.scrollDOM;
   let landmarks = [];
   let ignoreEditor;
@@ -10,13 +10,14 @@ export function connectScroll(view, preview, isCurrent) {
   let cursorFollowUntil = 0;
 
   function follow(direction) {
+    if (!isEnabled()) return;
     if (requested !== 'cursor' || direction === 'preview') requested = direction;
     if (frame) return;
     frame = requestAnimationFrame(() => {
       frame = null;
       const next = requested;
       requested = null;
-      if (!isCurrent() || !landmarks.length || !preview.clientHeight) return;
+      if (!isEnabled() || !isCurrent() || !landmarks.length || !preview.clientHeight) return;
       if (next === 'preview') followPreview();
       else followEditor(next === 'cursor');
     });
@@ -77,16 +78,19 @@ export function connectScroll(view, preview, isCurrent) {
   editor.addEventListener('scroll', () => {
     if (ignoreEditor === editor.scrollTop) return;
     ignoreEditor = undefined;
+    if (!isEnabled()) return;
     follow(performance.now() < cursorFollowUntil ? 'cursor' : 'editor');
   }, { passive: true });
   preview.addEventListener('scroll', () => {
     if (ignorePreview === preview.scrollTop) return;
     ignorePreview = undefined;
+    if (!isEnabled()) return;
     follow('preview');
   }, { passive: true });
 
   return {
     cursor() {
+      if (!isEnabled()) return;
       // CodeMirror can scroll on a later frame after a keyboard caret change.
       cursorFollowUntil = performance.now() + 100;
       follow('cursor');
@@ -96,7 +100,7 @@ export function connectScroll(view, preview, isCurrent) {
         element, start: Number(element.dataset.sourceStart), end: Number(element.dataset.sourceEnd),
       }));
       ignorePreview = preview.scrollTop;
-      follow('cursor');
+      if (isEnabled()) follow('cursor');
     },
   };
 }

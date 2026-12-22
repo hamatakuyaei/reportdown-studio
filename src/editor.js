@@ -188,6 +188,7 @@ document.querySelector('#app').innerHTML = `
           <button id="load-template" class="quiet" title="テンプレート (.json) を読み込む">読込</button>
           <a class="quiet" href="./template-maker.html" target="_blank" rel="noopener noreferrer" title="テンプレートメーカーを別ページで開く">作成</a>
         </div>
+        <button id="scroll-sync-toggle" class="quiet sync-toggle-btn" aria-pressed="true" title="エディタとプレビューのスクロール同期を切替"><span class="sync-dot" aria-hidden="true"></span><span>同期: ON</span></button>
         <div class="page-meta"><span class="paper-size">A4</span><span id="page-count"></span></div>
       </div>
       <div id="preview" tabindex="0" aria-label="A4 プレビュー"></div>
@@ -410,8 +411,35 @@ let generation = 0;
 let activeLayout = Promise.resolve();
 let previewModel;
 let widgetModel;
+let tableFoldCache = { source: null, ranges: [] };
+function getTableRangesForState(state) {
+  const source = state.doc.toString();
+  if (tableFoldCache.source === source) return tableFoldCache.ranges;
+  const doc = model && model.source === source ? model : parseReport(source);
+  const ranges = getTableFoldRanges(doc, state.doc);
+  tableFoldCache = { source, ranges };
+  return ranges;
+}
+
+const tableFoldService = foldService.of((state, _lineStart, lineEnd) => {
+  const found = getTableRangesForState(state).find((r) => r.from === lineEnd);
+  return found ? { from: found.from, to: found.to } : null;
+});
+
+const tableFoldConfig = Prec.high(codeFolding({
+  placeholderDOM(cmView, onclick, range) {
+    const found = getTableRangesForState(cmView.state).find((r) => r.from === range.from && r.to === range.to);
+    const el = document.createElement('span');
+    el.className = found ? 'cm-foldPlaceholder rd-table-fold-pill' : 'cm-foldPlaceholder';
+    el.textContent = found ? formatTableFoldLabel(found) : '…';
+    el.title = found ? 'クリックで表を展開' : 'クリックで展開';
+    el.addEventListener('click', onclick);
+    return el;
+  },
+}));
+
 const editorExtensions = [
-  basicSetup, markdown(), EditorView.lineWrapping, referenceField,
+  tableFoldConfig, basicSetup, markdown(), tableFoldService, EditorView.lineWrapping, referenceField,
   EditorView.contentAttributes.of({ 'aria-label': 'ReportDown 原稿', spellcheck: 'false' }),
   Prec.highest(keymap.of([
     { key: 'ArrowDown', run: () => moveReferenceSuggest(1) },
@@ -489,7 +517,28 @@ const view = new EditorView({
   state: EditorState.create({ doc: model.source, extensions: editorExtensions }),
   parent: byId('editor'),
 });
-const scrollSync = connectScroll(view, preview, () => previewModel === model && pending.empty);
+
+function foldAllTables(doc = model) {
+  const ranges = getTableFoldRanges(doc, view.state.doc);
+  if (!ranges.length) return;
+  tableFoldCache = { source: view.state.doc.toString(), ranges };
+  view.dispatch({ effects: ranges.map((r) => foldEffect.of({ from: r.from, to: r.to })) });
+}
+
+const scrollSyncStorageKey = 'reportdown.scrollSync';
+let scrollSyncEnabled = (() => {
+  try { return localStorage.getItem(scrollSyncStorageKey) !== 'false'; } catch { return true; }
+})();
+
+function updateScrollSyncButton() {
+  const button = byId('scroll-sync-toggle');
+  if (!button) return;
+  button.setAttribute('aria-pressed', String(scrollSyncEnabled));
+  const label = button.querySelector('span:last-child');
+  if (label) label.textContent = scrollSyncEnabled ? '同期: ON' : '同期: OFF';
+}
+
+const scrollSync = connectScroll(view, preview, () => previewModel === model && pending.empty, () => scrollSyncEnabled);
 
 function showCaret(state) {
   const position = state.selection.main.head;
@@ -1170,6 +1219,7 @@ function replaceDocument(source, name, binding = null, local = null, dir = '') {
   view.setState(EditorState.create({ doc: doc.source, extensions: editorExtensions }));
   internal = false;
   model = doc;
+  foldAllTables(doc);
   pending = ChangeSet.empty(doc.source.length);
   skipAutomation = false;
   fileName = name;
@@ -3135,9 +3185,18 @@ byId('template-input').addEventListener('change', async (event) => {
     showDiagnostics(model.diagnostics, [`テンプレートの読み込みに失敗しました: ${error.message}`]);
   }
 });
+byId('scroll-sync-toggle').addEventListener('click', () => {
+  scrollSyncEnabled = !scrollSyncEnabled;
+  try { localStorage.setItem(scrollSyncStorageKey, String(scrollSyncEnabled)); } catch { /* ignore */ }
+  updateScrollSyncButton();
+  if (scrollSyncEnabled) scrollSync.cursor();
+});
+
 renderTemplateOptions();
 updateAutoSaveButton();
+updateScrollSyncButton();
 
+foldAllTables(model);
 saveDraft();
 showCaret(view.state);
 refresh(false, true);
