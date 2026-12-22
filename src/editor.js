@@ -1,6 +1,7 @@
 import { basicSetup, EditorView } from 'codemirror';
 import { ChangeSet, EditorState, Prec, StateEffect, StateField, Transaction } from '@codemirror/state';
 import { Decoration, WidgetType, keymap } from '@codemirror/view';
+import { codeFolding, foldEffect, foldService } from '@codemirror/language';
 import { markdown } from '@codemirror/lang-markdown';
 import jspreadsheet from 'jspreadsheet-ce';
 import 'jsuites/dist/jsuites.css';
@@ -16,6 +17,7 @@ import { example } from './example.js';
 import { connectGitHub } from './github.js';
 import { readLocalFile, reportFileTypes, writeLocalFile } from './local-file.js';
 import { connectScroll } from './scroll-sync.js';
+import { formatTableFoldLabel, getTableFoldRanges } from './table-fold.js';
 import logoUrl from '../assets/Logo/Studio.svg';
 
 const icons = {
