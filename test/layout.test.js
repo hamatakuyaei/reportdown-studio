@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { groupTableRows, formatTablePartSuffix, appendTablePartSuffix, collectBottomEdgeCells } from '../src/layout.js';
+import { groupTableRows, formatTablePartSuffix, appendTablePartSuffix, collectBottomEdgeCells, collectTopEdgeCells } from '../src/layout.js';
 
 const makeRow = (id, spans = [1]) => ({
   id,
@@ -66,6 +66,18 @@ test('collectBottomEdgeCells identifies all cells touching the bottom edge inclu
       { id: 'r1-c0', colStart: 0, colEnd: 0, isLastRow: false },
       { id: 'r2-c0', colStart: 1, colEnd: 1, isLastRow: true },
       { id: 'r2-c1', colStart: 2, colEnd: 2, isLastRow: true },
+    ],
+  );
+});
+
+test('collectTopEdgeCells maps column spans for the first body row', () => {
+  const row = { cells: [{ id: 'c0', colSpan: 1 }, { id: 'c1', colSpan: 2 }] };
+  const top = collectTopEdgeCells(row);
+  assert.deepEqual(
+    top.map(({ cell, colStart, colEnd }) => ({ id: cell.id, colStart, colEnd })),
+    [
+      { id: 'c0', colStart: 0, colEnd: 0 },
+      { id: 'c1', colStart: 1, colEnd: 2 },
     ],
   );
 });

@@ -425,6 +425,30 @@ export function collectBottomEdgeCells(rows) {
   return bottomCells;
 }
 
+export function collectTopEdgeCells(row) {
+  if (!row) return [];
+  const topCells = [];
+  let col = 0;
+  for (const cell of row.cells) {
+    const colspan = Math.max(1, Number(cell.getAttribute?.('colspan') ?? cell.colSpan) || 1);
+    topCells.push({ cell, colStart: col, colEnd: col + colspan - 1 });
+    col += colspan;
+  }
+  return topCells;
+}
+
+function applySplitHeaderBoundaryBorders(firstBodyRow, origFirstBodyBtByCol) {
+  if (!firstBodyRow || !origFirstBodyBtByCol) return;
+  for (const item of collectTopEdgeCells(firstBodyRow)) {
+    const origBt = origFirstBodyBtByCol.get(item.colStart) ?? null;
+    if (origBt) {
+      item.cell.dataset.bt = origBt;
+    } else {
+      delete item.cell.dataset.bt;
+    }
+  }
+}
+
 function applySplitBottomBorders(chunkWrapper, origBottomByCol) {
   const tbody = chunkWrapper.querySelector('tbody');
   if (!tbody) return;
@@ -462,6 +486,13 @@ function splitTableAcrossPages(blockElement, tableWrapper, getPage, nextPage, fi
 
   const headerGroup = groups[0];
   const bodyGroups = groups.slice(1);
+  const origFirstBodyBtByCol = new Map();
+  if (bodyGroups[0]?.[0]) {
+    for (const item of collectTopEdgeCells(bodyGroups[0][0])) {
+      const bt = item.cell.dataset?.bt ?? item.cell.getAttribute?.('data-bt') ?? null;
+      for (let c = item.colStart; c <= item.colEnd; c++) origFirstBodyBtByCol.set(c, bt);
+    }
+  }
   const colWidths = measureColumnWidths(tableEl);
   const groupHeights = bodyGroups.map((group) => (
     group.reduce((sum, tr) => sum + tr.getBoundingClientRect().height, 0)
@@ -510,6 +541,7 @@ function splitTableAcrossPages(blockElement, tableWrapper, getPage, nextPage, fi
     cont.append(contTable);
     getPage().content.append(cont);
 
+    applySplitHeaderBoundaryBorders(bodyGroups[cursor]?.[0], origFirstBodyBtByCol);
     const count = fillTableChunk(contTbody, bodyGroups, groupHeights, cursor, getPage, fits);
     if (!fits()) {
       chunkOversized++;
