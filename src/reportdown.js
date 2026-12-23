@@ -136,6 +136,12 @@ function resolveReferences(state) {
     for (const token of tokens) {
       const meta = token.meta;
       if (token.children) resolve(token.children, fallbackLine, positions);
+      if (token.type === 'rd_unclosed_math') {
+        const segment = positions.find(({ offset, length }) => meta.from >= offset && meta.to <= offset + length);
+        const line = segment?.line ?? fallbackLine;
+        env.diagnostics.push({ line, message: `閉じられていないインライン数式記号「${meta.delimiter}」があります。` });
+        continue;
+      }
       if (!['rd_reference', 'rd_cite', 'rd_number'].includes(token.type)) continue;
       const segment = positions.find(({ offset, length }) => meta.from >= offset && meta.to <= offset + length);
       const line = segment?.line ?? fallbackLine;
@@ -304,6 +310,7 @@ md.renderer.rules.rd_list_reset = blank;
 md.renderer.rules.rd_page_break = () => '<div class="rd-page-break" aria-label="改ページ"></div>\n';
 md.renderer.rules.rd_inline_break = () => '<span class="rd-page-break" aria-label="改ページ"></span>';
 md.renderer.rules.rd_math = (tokens, index) => ` ${math(tokens[index].content, false)} `;
+md.renderer.rules.rd_unclosed_math = (tokens, index) => escape(tokens[index].content);
 md.renderer.rules.rd_number = (tokens, index) => escape(tokens[index].content);
 md.renderer.rules.rd_reference = (tokens, index) => {
   const { target, raw, insideLink } = tokens[index].meta;

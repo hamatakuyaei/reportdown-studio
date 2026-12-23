@@ -518,3 +518,24 @@ test('per-cell table border attributes override individual cell edges independen
   assert.match(doc.diagnostics[0].message, /セルの罫線指定/);
 });
 
+test('stray single backtick does not swallow subsequent references or inline math', () => {
+  const doc = parseReport([
+    '# 考察',
+    '',
+    '項目 | 値',
+    'A | 1',
+    'tbl: 直流反転増幅回路における入出力特性',
+    '',
+    'V_{out} = -V_{in} {eq:rd-da632163-e9f}',
+    '',
+    '次に`R_2` = 20[kΩ]`のときについて考察する。@tbl:直流反転増幅回路における入出力特性 及び飽和領域に関する考察から、理論では@eq:rd-da632163-e9f より、入力電圧`V_{in}`',
+  ].join('\n'));
+  const html = renderReport(doc);
+  assert.match(html, /class="rd-ref" href="#rd-tbl-1">表1\.1<\/a>/);
+  assert.match(html, /class="rd-ref" href="#rd-eq-2">式1\.1<\/a>/);
+  assert.match(html, /入力電圧 <span class="katex">[\s\S]*?V_\{in\}/);
+  assert.equal(doc.diagnostics.length, 1);
+  assert.match(doc.diagnostics[0].message, /閉じられていないインライン数式記号/);
+});
+
+

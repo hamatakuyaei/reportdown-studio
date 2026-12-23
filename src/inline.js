@@ -71,8 +71,27 @@ export function inlines(md) {
       while (end < rest.length && rest[end] !== '\n' && rest[end] !== char) {
         end += rest[end] === '\\' && rest[end + 1] !== '\n' ? 2 : 1;
       }
-      if (rest[end] === char && rest[end + 1] !== char && rest.slice(1, end).trim()) {
-        return emit('rd_math', end + 1, {}, rest.slice(1, end).trim());
+      const body = rest[end] === char && rest[end + 1] !== char ? rest.slice(1, end).trim() : '';
+      let singlesOnLine = 0;
+      for (let i = 0; i < rest.length && rest[i] !== '\n';) {
+        if (rest[i] === '\\' && rest[i + 1] !== '\n') { i += 2; continue; }
+        if (rest[i] === char) {
+          let run = 1;
+          while (rest[i + run] === char) run++;
+          if (run === 1) singlesOnLine++;
+          i += run;
+          continue;
+        }
+        i++;
+      }
+      const hasProseOrRef = /@(?:fig|tbl|eq|cite|f|t|e|c|図|表|式)\s*[:：]/u.test(body)
+        || (!body.includes('\\text') && body.includes('、'));
+      const invalidBody = body.includes('。') || (singlesOnLine % 2 === 1 && hasProseOrRef);
+      if (body && !invalidBody) {
+        return emit('rd_math', end + 1, {}, body);
+      }
+      if (char === '`') {
+        return emit('rd_unclosed_math', 1, { delimiter: char }, char);
       }
     }
 
